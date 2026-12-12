@@ -1,0 +1,10 @@
+[Unit]
+Description=recweb Server Web Console Socket
+Documentation=https://github.com/LevitateOS/recweb
+
+[Socket]
+ListenStream=9090
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

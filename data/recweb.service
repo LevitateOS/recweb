@@ -1,0 +1,14 @@
+[Unit]
+Description=recweb Server Web Console
+Documentation=https://github.com/LevitateOS/recweb
+Requires=recweb.socket
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/recweb --idle-exit-secs 900
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
