@@ -9,11 +9,13 @@
 //   What `ReleaseCheck::useFiles` makes of the two files `release.known`
 //   answers: { state, installed }. `installed` is what /usr/lib/levitate/release.json
 //   says (or null); `state` is the daily check's answer as the card shows it,
-//   where a newer release the system runs already is "up-to-date".
+//   where a newer release the system runs already is "up-to-date". The installed
+//   release that is only partly installed is "available" too, and `unfinished`
+//   names its programs that still have to be updated (else it is empty).
 //
 // releaseCard(known, { go, onGo, onCheck, reinstall, installedHere })
 //   `go`       the words of the button while a newer release is there; %1 becomes
-//              its version
+//              its version. A partly installed release has "Finish the update"
 //   `onGo(version, { reinstall })`  pressed: install it, or put the release that
 //              already runs into the other root once more
 //   `onCheck(state)`  told whenever the card's state changes: a check began or ended
@@ -84,6 +86,13 @@ export function installedWords(os, version) {
   return name ? `${name} ${version}` : `release ${version}`;
 }
 
+// "These programs still have to be updated: desktop-libs, plasma and 3 more."
+export function unfinishedWords(names) {
+  const shown = names.length > 6 ? 5 : names.length;
+  const more = names.length - shown;
+  return `These programs still have to be updated: ${names.slice(0, shown).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+}
+
 // Only web links are opened from the page.
 function safeLink(url) {
   try {
@@ -107,6 +116,7 @@ function emptyState() {
     date: "",
     notes: "",
     downloadBytes: 0,
+    unfinished: [],
     checkedAt: "",
     fromFile: false,
     automatic: true,
@@ -166,6 +176,7 @@ function parseCheck(answer) {
     state.date = available.date || "";
     state.notes = available.notes || "";
     state.downloadBytes = Number(available.download_bytes || 0);
+    state.unfinished = Array.isArray(available.unfinished) ? available.unfinished.map(String) : [];
   } else {
     state.kind = "up-to-date";
   }
@@ -174,7 +185,8 @@ function parseCheck(answer) {
 
 // ReleaseCheck::useFiles: the installed release (the manifest the system was
 // built from) and the daily check's answer. A release the system runs already
-// is not news: the file may be older than the last update.
+// is not news: the file may be older than the last update. One that is only
+// partly installed is.
 export function releaseState(known) {
   const manifest = known && known.installed && typeof known.installed === "object" ? known.installed : {};
   const installed = manifest.version
@@ -191,13 +203,15 @@ export function releaseState(known) {
     // A damaged or unfinished file says nothing; the person can check.
     if (!file.unusable) {
       file.fromFile = true;
-      if (file.kind === "available" && installed && installed.serial > 0 && file.serial <= installed.serial) {
+      const partly = file.unfinished.length > 0 && installed && file.serial === installed.serial;
+      if (file.kind === "available" && installed && installed.serial > 0 && file.serial <= installed.serial && !partly) {
         file.kind = "up-to-date";
         file.version = "";
         file.date = "";
         file.notes = "";
         file.serial = 0;
         file.downloadBytes = 0;
+        file.unfinished = [];
         file.installedVersion = installed.version;
         file.installedSerial = installed.serial;
       }
@@ -289,8 +303,11 @@ export function releaseCard(known, { go: goWords = "", onGo, onCheck, reinstall 
         break;
       }
       case "available": {
-        title = `Release ${s.version} is available`;
-        let said = `This system runs ${installedWords(s.os, s.installedVersion)}.`;
+        const partly = s.unfinished.length > 0;
+        title = partly ? `Release ${s.version} is partly installed` : `Release ${s.version} is available`;
+        let said = partly
+          ? `The system itself is updated. ${unfinishedWords(s.unfinished)}`
+          : `This system runs ${installedWords(s.os, s.installedVersion)}.`;
         if (s.date) said += ` Released ${dayText(s.date)}.`;
         if (s.downloadBytes > 0) said += ` Download size: ${bytes(s.downloadBytes)}.`;
         children.push(el("p", {}, said));
@@ -309,7 +326,9 @@ export function releaseCard(known, { go: goWords = "", onGo, onCheck, reinstall 
       case "failed": {
         title = "The check did not work";
         children.push(el("p", {}, ...linkedParts(s.error)));
-        if (cached && cached.kind === "available") {
+        if (cached && cached.kind === "available" && cached.unfinished.length > 0) {
+          children.push(el("p", {}, `Release ${cached.version} is partly installed. ${unfinishedWords(cached.unfinished)}`));
+        } else if (cached && cached.kind === "available") {
           const at = cached.checkedAt ? ` on ${whenText(cached.checkedAt)}` : "";
           children.push(
             el(
@@ -364,7 +383,7 @@ export function releaseCard(known, { go: goWords = "", onGo, onCheck, reinstall 
       button(s.kind === "failed" ? "Check again" : "Check for updates", { off: s.kind === "checking", onPress: check }),
     );
     if (s.kind === "available" && goWords && onGo && !hereAlready) {
-      const words = goWords.includes("%1") ? goWords.replace("%1", s.version) : goWords;
+      const words = s.unfinished.length > 0 ? "Finish the update" : goWords.replace("%1", s.version);
       row.push(button(words, { main: true, onPress: () => onGo(s.version, { reinstall: false }) }));
     }
     if (s.kind === "up-to-date" && reinstall && onGo && s.installedVersion) {

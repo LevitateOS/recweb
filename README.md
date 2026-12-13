@@ -22,8 +22,8 @@ the wording and of the commands; the requirements win where they disagree.
   previous release still hides, and the questions before a copy, a release or
   a restart.
 - **Updater** (`recupdate`, one-root systems) — the installed release, the
-  daily check's answer, checking, installing, finishing an interrupted install
-  and restarting.
+  daily check's answer, checking, installing, finishing an interrupted or only
+  partly installed release and restarting.
 - **The server** — overview, services, logs, disks, network and the firewall,
   and a terminal in the browser.
 - Every change is a run with its own folder: plan and progress, Stop, the

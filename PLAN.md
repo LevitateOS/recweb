@@ -242,7 +242,9 @@ release.known   {"installed":{…the release file…},"check":{…available.json
 `/usr/lib/levitate/release.json` (empty when it cannot be read), and `check` is
 `/var/lib/recupdate/available.json` (absent when no check has written one). It
 merges nothing; the pages read the check's own `available`, `installed`,
-`automatic` and `channel` fields, as `ReleaseCheck::useFiles` does.
+`automatic` and `channel` fields, as `ReleaseCheck::useFiles` does. An
+`available` with the installed serial and names in `unfinished` is the installed
+release, only partly installed: the pages offer "Finish the update".
 
 `system.who` also lists the asking person's own consoles and SSH sessions; a
 sign-in to recweb is not in it. `firewall.zone` and `open` are the active zone

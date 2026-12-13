@@ -8,7 +8,7 @@ import { ask } from "../api.js";
 import { el } from "../kit/dom.js";
 import { go, readAgain } from "../kit/frame.js";
 import { panel, facts, button, head, stack } from "../kit/panel.js";
-import { askRestart, releaseState, restartNow } from "../kit/release.js";
+import { askRestart, releaseState, restartNow, unfinishedWords } from "../kit/release.js";
 import { bar } from "../kit/steps.js";
 import { bytes, counted, list, quiet } from "../kit/words.js";
 import { filledMounts, fullMounts, mountName, rootsOf, usedPart, usedPercent } from "./disks.js";
@@ -90,7 +90,15 @@ function releaseRows(release, roots, recab) {
     } else {
       text = "It is installed into this system's one root.";
     }
-    rows.push({ title: `Release ${state.version} is available`, text, ...see });
+    if (state.unfinished.length > 0) {
+      rows.push({
+        title: `Release ${state.version} is partly installed`,
+        text: `The system itself is updated. ${unfinishedWords(state.unfinished)}`,
+        ...see,
+      });
+    } else {
+      rows.push({ title: `Release ${state.version} is available`, text, ...see });
+    }
   }
   if (state.stale && (state.kind === "available" || state.kind === "up-to-date")) {
     rows.push({ title: "The update channel may be out of date", text: state.stale, ...see });

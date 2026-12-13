@@ -13,6 +13,7 @@ import {
   releaseCard,
   releaseState,
   restartNow,
+  unfinishedWords,
   whatRunSaid,
 } from "../kit/release.js";
 import { go, readAgain } from "../kit/frame.js";
@@ -114,15 +115,20 @@ function drawInterrupted() {
 // ---------------------------------------------------------------- the changes
 
 async function askApply(version, finishing) {
-  const download = current && current.version === version ? current.downloadBytes : 0;
+  const known = current && current.version === version ? current : null;
+  const download = known ? known.downloadBytes : 0;
+  const partly = !finishing && known && known.unfinished.length > 0;
   const first = finishing
     ? `The install of release ${version} stopped part of the way. It carries on from where it stopped.`
-    : download > 0
-      ? `Release ${version} is downloaded (${bytes(download)}) and checked before any file changes.`
-      : `Release ${version} is downloaded and checked before any file changes.`;
+    : partly
+      ? `The system itself is release ${version} already. ${unfinishedWords(known.unfinished)} ` +
+        "What is missing is downloaded and checked before any file changes."
+      : download > 0
+        ? `Release ${version} is downloaded (${bytes(download)}) and checked before any file changes.`
+        : `Release ${version} is downloaded and checked before any file changes.`;
   replacePage(
     before({
-      title: finishing ? `Finish installing release ${version}?` : `Install release ${version}?`,
+      title: finishing || partly ? `Finish installing release ${version}?` : `Install release ${version}?`,
       happens: [
         first,
         "The release is installed into this system's one root. Programs that are running keep their old files " +
@@ -131,7 +137,7 @@ async function askApply(version, finishing) {
         await adminLine(),
       ],
       command: "recupdate apply --json",
-      go: finishing ? "Finish the update" : `Install ${version}`,
+      go: finishing || partly ? "Finish the update" : `Install ${version}`,
       onGo: () => apply(),
       onCancel: () => show(),
     }),

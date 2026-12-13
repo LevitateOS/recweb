@@ -17,6 +17,7 @@ import {
   releaseCard,
   releaseState,
   restartNow,
+  unfinishedWords,
   whatRunSaid,
   whenText,
 } from "../kit/release.js";
@@ -736,12 +737,17 @@ async function askRelease(version, { reinstall = false, discard = false } = {}) 
   const booted = s.booted;
   const { state } = releaseState(data.known);
   const download = reinstall || state.version !== version ? 0 : state.downloadBytes;
+  const partly = !reinstall && state.version === version && state.unfinished.length > 0;
   const shown = version || "the release";
   const happens = [];
   if (discard) {
     happens.push(`Root ${other} was changed after recab or Recipe last wrote it. Those changes are lost. 'recab compare' lists them.`);
   } else if (reinstall) {
     happens.push(`This computer already runs release ${shown}. It is downloaded, checked and installed again.`);
+  } else if (partly) {
+    happens.push(
+      `The system itself is release ${shown} already. ${unfinishedWords(state.unfinished)} What is missing is downloaded and checked.`,
+    );
   } else if (download > 0) {
     happens.push(`Release ${shown} is downloaded (${bytes(download)}) and checked.`);
   } else {
@@ -779,14 +785,18 @@ async function askRelease(version, { reinstall = false, discard = false } = {}) 
         ? `Discard the changes made to root ${other} by hand?`
         : reinstall
           ? `Reinstall release ${shown} into the other root?`
-          : `Install release ${shown} into the other root?`,
+          : partly
+            ? `Finish installing release ${shown}?`
+            : `Install release ${shown} into the other root?`,
       happens,
       command: `recab update ${flags}--stop-on-stdin-close --json`,
       go: discard
         ? `Discard the changes and install ${shown}`
         : reinstall
           ? `Reinstall release ${shown}`
-          : `Install release ${shown}`,
+          : partly
+            ? "Finish the update"
+            : `Install release ${shown}`,
       onGo: () => startRelease({ ...(reinstall ? { reinstall: true } : {}), ...(discard ? { discard: true } : {}) }),
       onCancel: () => show(),
     }),
