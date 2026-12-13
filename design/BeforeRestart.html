@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restart now</title>
+<link rel="stylesheet" href="./recweb.css">
+</head>
+<body style="margin:0">
+<div class="rw rel emberos dark">
+<header class="top"><a class="id" href="Overview.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C15.2 5.9 18.2 8.9 18.2 12.9C18.2 16.4 15.5 18.6 12 18.6C8.5 18.6 5.8 16.4 5.8 12.9C5.8 10.2 7.3 8.1 9.1 6.4C9.1 8.1 9.9 9.2 10.9 9.7C10.4 7.3 10.8 4.7 12 2.4ZM12 10.8C13.5 12.3 14.3 13.5 14.3 14.8C14.3 16.1 13.3 17 12 17C10.7 17 9.7 16.1 9.7 14.8C9.7 13.5 10.5 12.3 12 10.8Z" fill="currentColor" fill-rule="evenodd"></path><path d="M5.2 21.1H18.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg><span><b>basalt</b><span class="who">EmberOS 1.0</span></span></a><span class="sp hp"></span><a class="acc on" href="TurnOff.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5 7V5a3 3 0 0 1 5.6-1.5"></path></svg><span>Administrator<i> access</i></span></a><span class="who">admin</span><a class="acc out" href="SignIn.html">Sign out</a></header>
+<details class="mbtn"><summary>Pages</summary><nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="1 can be updated">1</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav></details>
+<div class="body">
+<nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="1 can be updated">1</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav>
+<main class="page">
+<div class="hd"><div><h1>Restart now?</h1><p>Nothing has started. This is what will happen if you go on.</p></div></div><section class="panel "><h2>What happens</h2><ul class="say"><li>The server restarts at once. Anything unsaved is lost.</li><li>Root B, picked for this one boot, starts.</li><li>3 other people are signed in to this server, and everything it serves stops until it is back.</li><li>This page waits for the server and asks you to sign in when it answers. If it stays away for 5 minutes, the page says what to look at.</li><li>Administrator access is on, so no password is asked.</li></ul></section><section class="panel "><h2>The command that runs</h2><dl class="facts"><dt>Command</dt><dd class="m">sudo systemctl reboot</dd></dl></section><div class="row" style="justify-content: flex-end"><a class="b " href="ReleaseDone.html">Cancel</a><a class="b p" href="HeldBack.html">Restart now</a></div>
+</main>
+</div>
+<footer class="status"><span>Root B starts at the next boot, once.</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+</div>
+</body>
+</html>

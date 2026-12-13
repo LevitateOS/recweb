@@ -5,6 +5,8 @@ Documentation=https://github.com/LevitateOS/recweb
 [Socket]
 ListenStream=9090
 NoDelay=true
+# The service is started by the first connection and stops again when idle.
+Service=recweb.service
 
 [Install]
 WantedBy=sockets.target

@@ -1,0 +1,196 @@
+# recweb Requirements
+
+**Version:** 0.3.0 (draft)
+
+**Last Updated:** 2026-12-13
+
+recweb is the desktop apps in a browser, plus the pages a server needs. It runs
+on EmberOS, LevitateOS and AcornOS. A Fedora or RHEL administrator who manages
+updates and software with Cockpit and dnf should be able to do the same job
+here, and should find the A/B update safer than what they had.
+
+The screens are in [`design/`](design), and how it gets built is in
+[`PLAN.md`](PLAN.md). Where either disagrees with this document, this document
+wins.
+
+"Today" under a requirement says what the first commit does. "Needs" names work
+outside recweb.
+
+## 1. What it is
+
+**REQ-1. A front end, nothing more.** Like the apps in `tools/gui`, recweb runs
+`recipe`, `recab` and `recupdate`, reads their JSON and shows it. It holds no
+rule of its own about software, roots or releases. If a page needs something a
+command cannot do, the command learns it, and the apps get it too.
+
+**REQ-2. The same pages, parts and words as the apps.** The Recipe pages follow
+the Recipe app, the two roots follow the Recab app, and a system with one root
+gets the Updater's page. The parts of `tools/gui/kit` exist in HTML under the
+same names: frame, panel, card, step mark, the page before a change, the page
+of a run. A change of wording or behaviour in an app is made here too.
+
+The code is not shared: the apps are C++ with Qt Widgets. Qt in the browser
+would mean Qt for WebAssembly, whose licence is GPLv3 or commercial, and a
+desktop window inside a tab that does not work on a phone.
+
+**REQ-3. The same commands.** A change runs with the arguments the app's
+`client.cpp` uses, including `--machine-events` and `--stop-on-stdin-close`, so
+progress, "Stop" and refusals behave the same.
+*Today:* no machine events, no stop, no `recab keep`, and no way to reset or
+restore settings. The page never sends `--discard-changes`, which the server
+side accepts.
+
+## 2. What it must match, and what it must beat
+
+| Cockpit with dnf | recweb |
+| --- | --- |
+| Password once, then administrator access | The same (REQ-4) |
+| Updates with versions | Marks on Installed; the release on the two roots |
+| Install all updates | Update all (REQ-8) |
+| Security updates only | **Not offered.** Recipes carry no severity data, and recweb does not guess |
+| Automatic updates | Not yet (section 8) |
+| Restart after updating | Restart into root B, and back to root A by itself if B starts badly |
+| Update history | "What was done", under Storage |
+| Applications | Browse, read the recipe, install, remove |
+| Repositories | Sources |
+| Overview, services, logs, storage, network, terminal | The same (REQ-13) |
+
+It beats dnf in three ways, and the screens show each one: the running root is
+not changed, an update says what its recipe newly asks for, and a release that
+starts badly undoes itself.
+
+## 3. Who may do what
+
+**REQ-4. The password once, in the top bar.** A person signs in with their own
+account and starts with **Limited access**: they can read every page and change
+their own software. The button in the bar asks for their password once and
+turns on **Administrator access**. From then on changes to the server run as
+root without asking again, until they turn it off, sign out, or the session
+ends. This takes the place of the password question the apps get from polkit.
+
+- A button that needs root stays visible with limited access. Pressing it asks
+  for the password, then goes on with what was pressed.
+- sudo decides who may have administrator access. An account that sudo refuses
+  can still sign in, and is told so in sudo's own words.
+- Root's part is a helper started through sudo for that session. The web server
+  itself does not run as root.
+- The terminal is the person's own shell. Administrator access does not reach
+  it.
+- Turning it off or signing out does not stop a run that has started.
+
+*Today:* everything runs as root, and "personal" software is root's.
+
+**REQ-5. The password is checked.** Signing in succeeds only with that
+account's own password, asked by the system's own `su`, which recweb runs from an
+account without rights. An account that has no password cannot sign in. Wrong
+attempts are slowed down and logged.
+*Today:* broken, and it blocks any release. See the note below.
+
+**REQ-6. The connection is encrypted.** Passwords never travel in plain text.
+Without a certificate, recweb makes its own and answers only HTTPS, except on
+the loopback address.
+*Today:* plain HTTP on every address.
+
+> **Sign-in today lets anyone in.** `src/auth.rs` checks a password with
+> `su -s /bin/sh USER -c true`, and `recweb.service` runs as root. That command
+> was run on Rocky Linux 10.3 as root with a wrong password, and it succeeded:
+> `su` asks root for nothing. So any password opens any account, and the terminal
+> page then gives a root shell. No image ships recweb yet, and none may before
+> REQ-4 to REQ-6 are met.
+
+## 4. Recipe
+
+**REQ-7. Install and Update start at once; Remove asks first.** This is the
+apps' settled rule. The one exception is an update whose newer recipe asks for
+more than the installed one: its button opens the program's page, which says
+what is new, and Update starts from there.
+
+**REQ-8. Update all.** One button on Installed updates every program that asks
+for nothing new, and names the ones it leaves out. One failure does not stop
+the rest, and the result reports each program.
+*Needs:* `recipe update` to take several programs, and `recipe --system updates`
+to say what an update for everyone newly asks for; today it refuses both. The
+Recipe app has no such button yet; it should get the same one.
+
+**REQ-9. Installed, in the app's groups.** For me; for everyone in the running
+root; in the other root. The base system is one row with no Update or Remove.
+"Update" and "Newer upstream" stay two separate marks.
+
+Browse, a program's page, Sources and Storage follow the app without additions.
+"What it may use" is about the recipe while it runs; recweb never suggests that
+it limits the program afterwards.
+
+"What was done" covers software for everyone as well.
+*Needs:* `recipe --system history`, which Recipe refuses today.
+
+**The catalog is the weak point.** 25 of its 73 recipes run on EmberOS, and none
+is a server such as a web server or a database. No screen makes up for that.
+*Needs:* recipes.
+
+## 5. The two roots and releases
+
+**REQ-10. A page before anything that overwrites or restarts.** Making a copy,
+installing a release, restarting, discarding hand changes and restoring settings
+first say what will happen and which command runs, as the app does. On a server
+the page before a restart also says who else is signed in.
+
+**REQ-11. Every refusal has a way on.** Root B changed by hand, root B held
+back, a copy cut short, settings that hide a file of the release: each shows
+recab's own text and the button the app offers for it.
+
+What waits in root B when a copy or a release overwrites it is not recweb's
+concern: Recipe keeps a record in `other-root.json` and writes those programs
+again. Only changes made by hand are lost. The Recab app's page before a copy
+still says that software Recipe installed there is lost; its wording should
+change with this one.
+
+## 6. Running work
+
+**REQ-12. Work outlives the page.** Closing the browser, losing the network, or
+recweb stopping when idle does not stop an update. Opening recweb again shows
+the run. After a restart the page waits for the server and asks to sign in.
+*Today:* runs live in the memory of recweb's own process.
+
+A failure says what stopped, what is unchanged, and what to do next. **Copy for
+agent** copies those facts as text. recweb never starts or contacts an agent.
+
+## 7. Server pages and form
+
+**REQ-13. The daily tasks.** Overview lists first what needs a person. Services:
+start, stop, restart, enable. Logs: filter by service, level, time and text.
+Disks: what is full. Network: addresses, and opening and closing a port.
+Terminal: a shell. No desktop app has these pages; they use the same parts.
+
+**REQ-14. No way to lock yourself out by accident.** Stopping sshd, closing the
+port that carries this page, or taking down the connection in use says so and
+asks first.
+
+**REQ-15. One binary, no requests elsewhere.** The page, its styles and its
+fonts come out of the recweb binary. It wakes on port 9090 and stops when idle,
+unless work runs.
+*Today:* `--idle-exit-secs` is accepted and does nothing.
+
+**REQ-16. The system's own look.** Colours come from the installed system's
+identity, dark by default, light on request.
+
+**REQ-17. Usable by everyone, anywhere.** Every task works at 390 pixels wide,
+with the keyboard alone and with a screen reader. No state is told by colour
+alone.
+
+## 8. Not in recweb
+
+- Nothing the apps' commands cannot do from a shell.
+- No AI of any kind, beyond copying text.
+- No other package manager and no containers.
+- No management of several servers from one page.
+- No unattended updates of its own. If Recipe or recab learns them, recweb shows
+  and changes the setting.
+
+## 9. Open decisions
+
+1. Does administrator access also end after a time without use? The design says
+   15 minutes.
+2. Is port 9090 open on a fresh EmberOS? Its firewall lets in ssh, DHCPv6 and
+   mDNS only.
+3. Who builds unattended updates, Recipe or recab, and when? Cockpit has them,
+   so this is the largest gap left against it.

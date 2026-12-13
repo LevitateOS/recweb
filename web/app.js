@@ -1,650 +1,999 @@
-const state = {
-  view: "overview",
-  overview: null,
-  recipes: [],
-  services: [],
-  jobEventSource: null,
-  lastJobText: "",
-  ws: null,
+// The frame, the router (#/installed), signing in and administrator access.
+//
+// The parts are the desktop apps' frame (tools/gui/kit/frame.*): the bar with
+// the server, who is signed in and whether administrator access is on; the
+// rail of pages; the page; the status line. Every page is one module of
+// web/pages, read when it is opened, on "Read again", when the tab comes back
+// and after a run ends.
+
+import { add, el, modal } from "./kit/dom.js";
+import { button, problem } from "./kit/panel.js";
+import * as api from "./api.js";
+
+const LOOK_KEY = "recweb.look";
+const DEFAULT_PATH = "/installed";
+
+// The pages, and the design's screens they are: Browse, Installed, Program,
+// Remove, Sources, Storage, Running; Roots and Updater; the server's own.
+const PAGES = {
+  "/browse": () => import("./pages/browse.js"),
+  "/installed": () => import("./pages/installed.js"),
+  "/program": () => import("./pages/program.js"),
+  "/sources": () => import("./pages/sources.js"),
+  "/storage": () => import("./pages/storage.js"),
+  "/run": () => import("./pages/run.js"),
+  "/roots": () => import("./pages/roots.js"),
+  "/updater": () => import("./pages/updater.js"),
+  "/overview": () => import("./pages/overview.js"),
+  "/services": () => import("./pages/services.js"),
+  "/logs": () => import("./pages/logs.js"),
+  "/disks": () => import("./pages/disks.js"),
+  "/network": () => import("./pages/network.js"),
+  "/terminal": () => import("./pages/terminal.js"),
 };
 
-const $ = (id) => document.getElementById(id);
+// The three looks come from the system, one path per shape in the design.
+const LOGOS = {
+  emberos: [
+    {
+      d: "M12 2.4C15.2 5.9 18.2 8.9 18.2 12.9C18.2 16.4 15.5 18.6 12 18.6C8.5 18.6 5.8 16.4 5.8 12.9C5.8 10.2 7.3 8.1 9.1 6.4C9.1 8.1 9.9 9.2 10.9 9.7C10.4 7.3 10.8 4.7 12 2.4ZM12 10.8C13.5 12.3 14.3 13.5 14.3 14.8C14.3 16.1 13.3 17 12 17C10.7 17 9.7 16.1 9.7 14.8C9.7 13.5 10.5 12.3 12 10.8Z",
+      fill: "currentColor",
+      "fill-rule": "evenodd",
+    },
+    { d: "M5.2 21.1H18.8", fill: "none", stroke: "currentColor", "stroke-width": "1.9", "stroke-linecap": "round" },
+  ],
+  levitateos: [
+    {
+      d: "M3.1 13.4C3.8 7.4 8.4 4.6 14.6 4.6c2.8 0 4.6-.7 6.8-2.2-.2 6.2-3.5 11.1-8.4 12.4-2.5.7-4.9.3-6.5-.8 1.9-2.5 4.2-4.2 7.4-5.7-4.1.9-7 2.7-9.3 5.4-.6.7-1.6.7-1.5-.3Z",
+      fill: "currentColor",
+    },
+    { d: "M4.1 20.5c4.8-2.5 10.9-2.5 15.7-.2", fill: "none", stroke: "currentColor", "stroke-width": "1.9", "stroke-linecap": "round" },
+  ],
+  acornos: [
+    {
+      d: "M8.725 5.657 C7.308 3.983 7.814 1.757 9.984 1.343 L10.865 2.963 C9.712 3.294 9.644 4.145 10.551 5.133 C14.492 4.003 18.051 5.167 19.73 8.119 C20.17 8.929 19.223 9.617 18.221 10.112 C19.626 14.287 18.654 18.518 15.498 21.296 C15.127 21.818 14.523 21.888 13.96 21.737 C9.688 21.714 6.553 18.763 5.725 14.424 C4.461 14.37 3.362 14.165 3.196 12.86 C2.863 9.522 5.196 6.773 8.725 5.657 Z M5.846 11.58 C9.72 12.03 13.785 10.968 16.777 9.07 C15.256 12.107 10.367 13.925 5.846 11.58 Z M8.253 15.259 C8.64 18.061 10.593 19.79 12.928 19.952 C11.347 18.429 10.287 16.548 10.066 15.051 C9.517 15.313 8.913 15.382 8.253 15.259 Z",
+      fill: "currentColor",
+      "fill-rule": "evenodd",
+    },
+  ],
+};
 
-async function api(path, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  if (options.method === "POST") {
-    headers["X-Recweb-Request"] = "1";
-    headers["Content-Type"] = "application/json";
-  }
-  const res = await fetch(path, { ...options, headers });
-  const text = await res.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { raw: text };
-  }
-  if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
-  }
-  return data;
+const state = {
+  hello: null,
+  signedIn: false,
+  admin: false,
+  busy: false,
+  offline: false,
+  saidOffline: false,
+  root: null,
+  header: null,
+  menu: null,
+  body: null,
+  main: null,
+  statusEl: null,
+  said: null,
+  lookButton: null,
+  accessButton: null,
+  whoLabel: null,
+  outButton: null,
+  runningButton: null,
+  gate: null,
+  gateUser: null,
+  veil: null,
+  closeVeil: null,
+  railLinks: [],
+  badges: new Map(),
+  limitedPanels: [],
+  route: null,
+  params: null,
+  page: null,
+  seq: 0,
+  runs: [],
+  statusText: "",
+  flashText: "",
+  flashTimer: 0,
+  pollTimer: 0,
+  heartbeatTimer: 0,
+};
+
+// ---- words about this server ------------------------------------------------
+
+function systemLook() {
+  const hello = state.hello || {};
+  const id = hello.look || (hello.os && hello.os.id) || "emberos";
+  return Object.prototype.hasOwnProperty.call(LOGOS, id) ? id : "emberos";
 }
 
-function fmtBytes(bytes) {
-  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
-  const units = ["KiB", "MiB", "GiB", "TiB"];
-  let v = bytes / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(1)} ${units[i]}`;
-}
-
-function fmtUptime(secs) {
-  const d = Math.floor(secs / 86400);
-  const h = Math.floor((secs % 86400) / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  return d > 0 ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
-}
-
-function esc(s) {
-  return String(s ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function setView(name) {
-  state.view = name;
-  document.querySelectorAll(".nav-item").forEach((el) => {
-    el.classList.toggle("active", el.dataset.view === name);
-  });
-  document.querySelectorAll(".view").forEach((el) => {
-    el.classList.toggle("hidden", el.id !== `view-${name}`);
-  });
-  const titles = {
-    overview: "Overview",
-    recipe: "Recipe",
-    system: "System & Updates",
-    services: "Services",
-    logs: "Journal Logs",
-    storage: "Storage",
-    network: "Network & Firewall",
-    terminal: "Terminal",
+function hostWords() {
+  const hello = state.hello || {};
+  const os = hello.os || {};
+  return {
+    host: hello.host || hello.hostname || "this server",
+    name: os.name || "",
+    version: os.version || "",
   };
-  $("view-title").textContent = titles[name] || name;
-  loadCurrentView();
 }
 
-async function loadCurrentView() {
-  try {
-    if (state.view === "overview") await loadOverview();
-    else if (state.view === "recipe") await loadRecipes();
-    else if (state.view === "system") await loadSystem();
-    else if (state.view === "services") await loadServices();
-    else if (state.view === "logs") await loadLogs();
-    else if (state.view === "storage") await loadStorage();
-    else if (state.view === "network") await loadNetwork();
-  } catch (err) {
-    showJobError(`Loading ${state.view}`, err.message);
-  }
+function signedInNow() {
+  return !!(state.hello && (state.hello.signed_in || state.hello.signedIn));
 }
 
-async function loadOverview() {
-  const o = await api("/api/overview");
-  state.overview = o;
-  document.documentElement.dataset.os =
-    ["emberos", "levitateos", "acornos"].includes(o.os_id) ? o.os_id : "emberos";
-  $("os-name").textContent = o.os_name;
-  $("host-name").textContent = o.hostname;
-  document.title = `${o.hostname} — ${o.os_name} (recweb)`;
+function twoRoots() {
+  const roots = state.hello && state.hello.roots;
+  return roots === undefined || roots === null ? true : Number(roots) !== 1;
+}
 
-  const memUsed = Math.max(0, o.mem_total_bytes - o.mem_available_bytes);
-  const memPct = o.mem_total_bytes ? ((memUsed / o.mem_total_bytes) * 100).toFixed(0) : "0";
-  const swapUsed = Math.max(0, o.swap_total_bytes - o.swap_free_bytes);
+// ---- the look ---------------------------------------------------------------
 
-  $("overview-cards").innerHTML = `
-    <div class="card">
-      <h3>Operating System</h3>
-      <div class="metric">${esc(o.os_name)} ${esc(o.os_version)}</div>
-      <div class="muted">ID: ${esc(o.os_id)} &middot; kernel line: ${esc(o.kernel_line)}</div>
-      <div class="muted mono">${esc(o.kernel)}</div>
-    </div>
-    <div class="card">
-      <h3>Uptime &amp; Load</h3>
-      <div class="metric">${fmtUptime(o.uptime_secs)}</div>
-      <div class="muted">Load: ${o.load_avg.map((x) => x.toFixed(2)).join(" / ")}</div>
-    </div>
-    <div class="card">
-      <h3>Processor</h3>
-      <div class="metric">${o.cpu_count} vCPU</div>
-      <div class="muted">${esc(o.cpu_model)}</div>
-    </div>
-    <div class="card">
-      <h3>Memory</h3>
-      <div class="metric">${memPct}% used</div>
-      <div class="muted">${fmtBytes(memUsed)} / ${fmtBytes(o.mem_total_bytes)}</div>
-      <div class="muted">Swap: ${fmtBytes(swapUsed)} / ${fmtBytes(o.swap_total_bytes)}</div>
-    </div>
-  `;
-
+function mode() {
   try {
-    const sys = await api("/api/system/status");
-    $("mode-pill").textContent = sys.mode === "ab" ? "A/B (recab)" : "Mutable (recupdate)";
+    const saved = localStorage.getItem(LOOK_KEY);
+    if (saved === "light" || saved === "dark") return saved;
   } catch {
-    // ignore
+    // Private windows may say no; dark is the default.
   }
+  return "dark";
 }
 
-async function loadRecipes() {
-  const scope = $("recipe-scope").value;
-  const tbody = $("recipe-tbody");
-  tbody.innerHTML = `<tr><td colspan="5" class="muted">Loading Recipe catalog...</td></tr>`;
+function paintLook() {
+  if (state.root) state.root.className = `rw rel ${systemLook()} ${mode()}`;
+  if (state.lookButton) state.lookButton.textContent = mode() === "light" ? "Dark look" : "Light look";
+}
+
+function setMode(next) {
   try {
-    const data = await api(`/api/recipe/catalog?scope=${encodeURIComponent(scope)}`);
-    state.recipes = data.recipes || [];
-    renderRecipes();
-  } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted">Could not load Recipe catalog: ${esc(err.message)}</td></tr>`;
+    localStorage.setItem(LOOK_KEY, next === "light" ? "light" : "dark");
+  } catch {
+    // Not remembered, but the page still changes.
+  }
+  paintLook();
+}
+
+// ---- the frame --------------------------------------------------------------
+
+function logo(look) {
+  const paths = LOGOS[look] || LOGOS.emberos;
+  return el("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, ...paths.map((path) => el("path", path)));
+}
+
+function lock(unlocked) {
+  return el(
+    "svg",
+    { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "aria-hidden": "true" },
+    el("rect", { x: "3", y: "7", width: "10", height: "7", rx: "1.5" }),
+    el("path", { d: unlocked ? "M5 7V5a3 3 0 0 1 5.6-1.5" : "M5 7V5a3 3 0 0 1 6 0v2" }),
+  );
+}
+
+function rail() {
+  const nav = el("nav", { class: "rail", "aria-label": "Pages" });
+  for (const group of railGroups()) {
+    nav.append(el("div", { class: "g" }, group.title));
+    for (const [path, title] of group.entries) {
+      const badge = el("span", { class: "badge gone" });
+      const link = el("a", { href: `#${path}` }, el("span", {}, title), badge);
+      nav.append(link);
+      const entry = { path, link, badge };
+      state.railLinks.push(entry);
+      paintBadge(entry, state.badges.get(path) || 0);
+    }
+  }
+  return nav;
+}
+
+function railGroups() {
+  return [
+    {
+      title: "Recipe",
+      entries: [
+        ["/browse", "Browse"],
+        ["/installed", "Installed"],
+        ["/sources", "Sources"],
+        ["/storage", "Storage"],
+      ],
+    },
+    {
+      title: "Recab",
+      entries: twoRoots() ? [["/roots", "The two roots"]] : [["/updater", "Updater"]],
+    },
+    {
+      title: "Server",
+      entries: [
+        ["/overview", "Overview"],
+        ["/services", "Services"],
+        ["/logs", "Logs"],
+        ["/disks", "Disks"],
+        ["/network", "Network"],
+        ["/terminal", "Terminal"],
+      ],
+    },
+  ];
+}
+
+function paintBadge(entry, count) {
+  const number = Number(count) || 0;
+  if (number > 0) {
+    entry.badge.textContent = String(number);
+    entry.badge.className = "badge";
+    entry.badge.setAttribute("aria-label", `${number} can be updated`);
+  } else {
+    entry.badge.textContent = "";
+    entry.badge.className = "badge gone";
+    entry.badge.removeAttribute("aria-label");
   }
 }
 
-function renderRecipes() {
-  const q = $("recipe-search").value.trim().toLowerCase();
-  const tbody = $("recipe-tbody");
-  const filtered = state.recipes.filter((r) => {
-    if (!q) return true;
-    return (
-      (r.name || "").toLowerCase().includes(q) ||
-      (r.description || "").toLowerCase().includes(q)
-    );
+function build() {
+  if (state.closeVeil) state.closeVeil();
+  document.documentElement.style.overflow = "";
+  document.body.textContent = "";
+  const words = hostWords();
+  const root = el("div", { class: `rw rel ${systemLook()} ${mode()}` });
+  state.root = root;
+  state.railLinks = [];
+
+  const id = el(
+    "a",
+    { class: "id", href: "#/overview" },
+    logo(systemLook()),
+    el("span", {}, el("b", {}, words.host), el("span", { class: "who" }, [words.name, words.version].filter(Boolean).join(" "))),
+  );
+
+  const running = el("button", { class: "acc run gone", type: "button" });
+  running.addEventListener("click", () => {
+    if (state.runs.length) go(`/run/${state.runs.map((run) => run.id).join(",")}`);
   });
-  if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted">No matching recipes.</td></tr>`;
+
+  const access = el("button", { class: "acc", type: "button" });
+  access.addEventListener("click", () => {
+    if (state.admin) askToTurnOff();
+    else askForAdmin().catch(() => {});
+  });
+
+  const who = el("span", { class: "who" });
+  const out = el("button", { class: "acc out", type: "button" }, "Sign out");
+  out.addEventListener("click", signOut);
+
+  const header = el("header", { class: "top" }, id, el("span", { class: "sp hp" }), running, access, who, out);
+
+  const menuRail = rail();
+  const menu = el("details", { class: "mbtn" }, el("summary", {}, "Pages"), menuRail);
+
+  const main = el("main", { class: "page" });
+  const body = el("div", { class: "body" }, rail(), main);
+
+  const said = el("span", { role: "status", "aria-live": "polite" });
+  const again = el("button", { type: "button" }, "Read again");
+  again.addEventListener("click", () => readAgain(false));  const lookButton = el("button", { type: "button" });
+  lookButton.addEventListener("click", () => setMode(mode() === "light" ? "dark" : "light"));
+  const release = el("a", { href: `#${twoRoots() ? "/roots" : "/updater"}` }, "Check for updates");
+  const status = el("footer", { class: "status" }, said, again, el("span", { class: "sp" }), release, lookButton);
+
+  const gate = buildGate();
+  const veil = el("div", { class: "veil", hidden: true });
+
+  root.append(header, menu, body, status, gate, veil);
+  document.body.append(root);
+
+  state.header = header;
+  state.menu = menu;
+  state.body = body;
+  state.main = main;
+  state.statusEl = status;
+  state.said = said;
+  state.lookButton = lookButton;
+  state.againButton = again;
+  state.accessButton = access;
+  state.whoLabel = who;
+  state.outButton = out;
+  state.runningButton = running;
+  state.gate = gate;
+  state.veil = veil;
+
+  paintStatus();
+  paintLook();
+  updateBar();
+  updateRunning();
+}
+
+// ---- signing in -------------------------------------------------------------
+
+function buildGate() {
+  const words = hostWords();
+  const user = el("input", { class: "f", type: "text", name: "user", autocomplete: "username", required: "" });
+  const password = el("input", {
+    class: "f",
+    type: "password",
+    name: "password",
+    autocomplete: "current-password",
+    required: "",
+  });
+  const error = el("p", { class: "err gone", role: "alert" });
+  const submit = el("button", { class: "b p", type: "submit" }, "Sign in");
+
+  const form = el(
+    "form",
+    {},
+    el("h1", {}, `Sign in to ${words.host}`),
+    el("label", { class: "lab" }, "User name", user),
+    el("label", { class: "lab" }, "Password", password),
+    submit,
+    el("p", { class: "dim" }, "Use your account on this server. You start with limited access."),
+    error,
+  );
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (state.busy) return;
+    state.busy = true;
+    submit.disabled = true;
+    submit.textContent = "Signing in…";
+    error.classList.add("gone");
+    try {
+      await api.signIn(user.value.trim(), password.value);
+      password.value = "";
+      state.hello = await api.hello();
+      render();
+    } catch (failure) {
+      error.textContent = signInProblem(failure);
+      error.classList.remove("gone");
+    } finally {
+      state.busy = false;
+      if (submit.isConnected) {
+        submit.disabled = false;
+        submit.textContent = "Sign in";
+      }
+    }
+  });
+
+  state.gateUser = user;
+  const gate = el("div", { class: "gate" }, form);
+  gate.hidden = true;
+  return gate;
+}
+
+function signInProblem(failure) {
+  const text = failure && failure.text ? failure.text : "";
+  if (failure && failure.kind === "bad-password") {
+    return `${text || "That password is not right."} If your password has expired, or you use a second factor, recweb cannot sign in: sign in over SSH to change it, then try again.`;
+  }
+  return text || "Signing in did not work.";
+}
+
+async function signOut() {
+  try {
+    await api.signOut();
+  } catch {
+    // The session may have ended already; the page still goes to sign-in.
+  }
+  try {
+    state.hello = await api.hello();
+  } catch {
+    goOffline();
     return;
   }
-  tbody.innerHTML = filtered
-    .map((r) => {
-      const license = r.about?.license || "";
-      const isProp = license.toLowerCase().includes("proprietary");
-      const installed = r.state === "installed";
-      const netCount = (r.needs?.network || []).length;
-      const flags = [
-        isProp ? `<span class="pill warn">proprietary</span>` : "",
-        netCount ? `<span class="pill">net:${netCount}</span>` : `<span class="pill ok">offline</span>`,
-      ]
-        .filter(Boolean)
-        .join(" ");
-      return `
-        <tr>
-          <td>
-            <strong>${esc(r.name)}</strong>
-            <div class="muted">${esc(r.description || "")}</div>
-          </td>
-          <td class="mono">${esc(r.version || "—")}</td>
-          <td><span class="pill ${installed ? "ok" : ""}">${esc(r.state || "available")}</span></td>
-          <td>${flags}</td>
-          <td class="row-actions">
-            <button class="btn btn-sm" data-recipe-source="${esc(r.name)}">Source</button>
-            ${
-              installed
-                ? `<button class="btn btn-sm" data-recipe-act="update" data-recipe-name="${esc(r.name)}">Update</button>
-                   <button class="btn btn-danger btn-sm" data-recipe-act="remove" data-recipe-name="${esc(r.name)}">Remove</button>`
-                : `<button class="btn btn-primary btn-sm" data-recipe-act="install" data-recipe-name="${esc(r.name)}">${isProp ? "Install (proprietary)" : "Install"}</button>`
-            }
-          </td>
-        </tr>`;
-    })
-    .join("");
+  render();
 }
 
-async function openRecipeSource(name) {
-  const scope = $("recipe-scope").value;
-  try {
-    const data = await api(
-      `/api/recipe/source?name=${encodeURIComponent(name)}&scope=${encodeURIComponent(scope)}`
+// ---- administrator access ---------------------------------------------------
+
+function openVeil(content, { onEscape } = {}) {
+  const veil = state.veil;
+  if (!veil) return { close() {} };
+  veil.textContent = "";
+  // The frame is size-contained, so an absolute veil is placed where the
+  // person is looking, and the page behind it does not scroll away.
+  veil.style.top = `${window.scrollY || 0}px`;
+  document.documentElement.style.overflow = "hidden";
+  veil.hidden = false;
+  veil.append(content);
+  const trap = modal(veil, { onEscape });
+  trap.focus(content);
+  const close = () => {
+    trap.close();
+    veil.hidden = true;
+    veil.textContent = "";
+    veil.style.top = "";
+    document.documentElement.style.overflow = "";
+    if (state.closeVeil === close) state.closeVeil = null;
+  };
+  state.closeVeil = close;
+  return { close };
+}
+
+let adminAsk = null;
+
+// One question at a time: a change() that needs the password and the bar's
+// button wait on the same one rather than opening a second over the first.
+function askForAdmin() {
+  if (adminAsk) return adminAsk;
+  const asking = openAdminQuestion();
+  adminAsk = asking;
+  const clear = () => {
+    if (adminAsk === asking) adminAsk = null;
+  };
+  asking.then(clear, clear);
+  return asking;
+}
+
+function openAdminQuestion() {
+  return new Promise((resolve, reject) => {
+    const password = el("input", { class: "f", type: "password", autocomplete: "current-password", required: "" });
+    const error = el("p", { class: "err gone", role: "alert" });
+    const on = button("Turn on", { main: true });
+    const cancel = button("Cancel");
+    const ask = el(
+      "div",
+      {
+        class: "ask",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": "Turn on administrator access",
+        tabindex: "-1",
+      },
+      el("h2", {}, "Turn on administrator access"),
+      el(
+        "p",
+        {},
+        `Enter the password of ${(state.hello && state.hello.user) || "your account"} once. Until you turn it off or sign out, changes to this server run as root without asking again.`,
+      ),
+      el("label", { class: "lab" }, "Password", password),
+      el("p", { class: "dim" }, "Reading pages and changing your own software keep running as you."),
+      error,
+      el("div", { class: "row", style: "justify-content:flex-end" }, cancel, on),
     );
-    $("source-title").textContent = `${data.name}.rhai`;
-    $("source-path").textContent = data.path;
-    $("source-code").textContent = data.source;
-    $("recipe-source-drawer").classList.remove("hidden");
-    document.querySelector(".split-recipe").classList.add("with-source");
-  } catch (err) {
-    showJobError(`Inspect ${name}`, err.message);
-  }
-}
 
-async function loadSystem() {
-  const el = $("system-content");
-  el.innerHTML = `<div class="muted">Loading system status...</div>`;
-  const data = await api("/api/system/status");
-  $("mode-pill").textContent = data.mode === "ab" ? "A/B (recab)" : "Mutable (recupdate)";
+    const veil = openVeil(ask, { onEscape: () => close(false) });
+    let busy = false;
 
-  if (data.mode === "ab") {
-    const r = data.recab || {};
-    el.innerHTML = `
-      <div class="stack">
-        <div class="cards-grid">
-          <div class="card">
-            <h3>Booted Root (Locked)</h3>
-            <div class="metric">Slot ${esc(r.booted || r.booted_slot || "?")}</div>
-            <div class="muted">Mounted read-only. Changes never touch the running root.</div>
-          </div>
-          <div class="card">
-            <h3>Other Root (Unlocked)</h3>
-            <div class="metric">Slot ${esc(r.other || r.other_slot || "?")}</div>
-            <div class="muted">Writable system target where Recipe system installs and updates go.</div>
-          </div>
-          <div class="card">
-            <h3>Boot Selection</h3>
-            <div class="metric">Default: ${esc(r.boot_default || r.default_slot || "?")}</div>
-            <div class="muted">Next boot: ${esc(r.next_boot || r.boot_default || "default")}</div>
-          </div>
-        </div>
-
-        <div class="panel">
-          <h3>recab Actions</h3>
-          <p class="muted">If a changed root fails to start, the machine automatically returns to the last working boot.</p>
-          <div class="row-actions">
-            <button id="ab-copy-btn" class="btn btn-primary">Make the other root a copy of the booted root</button>
-            <button id="ab-update-btn" class="btn">Install update into unlocked root</button>
-            <button id="ab-boot-other-btn" class="btn">Boot other root next</button>
-            <button id="ab-reboot-btn" class="btn btn-danger">Reboot</button>
-          </div>
-        </div>
-
-        <div class="panel">
-          <h3>Raw recab &amp; Update Channel Status</h3>
-          <pre class="code-block">${esc(JSON.stringify({ recab: data.recab, update_check: data.update_check }, null, 2))}</pre>
-        </div>
-      </div>`;
-
-    $("ab-copy-btn").onclick = async () => {
-      const res = await api("/api/recab/copy", { method: "POST", body: "{}" });
-      watchJob(res.job_id, "Make the other root a copy of the booted root");
-    };
-    $("ab-update-btn").onclick = async () => {
-      const res = await api("/api/recab/update", { method: "POST", body: "{}" });
-      watchJob(res.job_id, "Install update into unlocked root");
-    };
-    $("ab-boot-other-btn").onclick = async () => {
-      await api("/api/recab/boot-other", { method: "POST", body: "{}" });
-      await loadSystem();
-    };
-    $("ab-reboot-btn").onclick = async () => {
-      if (confirm("Reboot this server now?")) {
-        await api("/api/system/reboot", { method: "POST", body: "{}" });
-      }
-    };
-  } else {
-    el.innerHTML = `
-      <div class="stack">
-        <div class="panel">
-          <h3>Mutable Installation (Single Root)</h3>
-          <p class="muted">This system is installed without A/B roots. System updates apply directly through <code>recupdate</code>.</p>
-          <div class="row-actions">
-            <button id="mut-update-btn" class="btn btn-primary">Apply system update</button>
-            <button id="mut-reboot-btn" class="btn btn-danger">Reboot</button>
-          </div>
-        </div>
-        <div class="panel">
-          <h3>Update Channel Status</h3>
-          <pre class="code-block">${esc(JSON.stringify(data.update_check, null, 2))}</pre>
-        </div>
-      </div>`;
-    $("mut-update-btn").onclick = async () => {
-      const res = await api("/api/system/update-mutable", { method: "POST", body: "{}" });
-      watchJob(res.job_id, "Apply system update (recupdate)");
-    };
-    $("mut-reboot-btn").onclick = async () => {
-      if (confirm("Reboot this server now?")) {
-        await api("/api/system/reboot", { method: "POST", body: "{}" });
-      }
-    };
-  }
-}
-
-async function loadServices() {
-  const data = await api("/api/services");
-  state.services = data.units || [];
-  renderServices();
-}
-
-function renderServices() {
-  const q = $("service-search").value.trim().toLowerCase();
-  const list = state.services.filter(
-    (u) =>
-      !q ||
-      (u.unit || "").toLowerCase().includes(q) ||
-      (u.description || "").toLowerCase().includes(q)
-  );
-  $("services-tbody").innerHTML = list
-    .map((u) => {
-      const active = u.active === "active";
-      const failed = u.active === "failed";
-      const cls = active ? "ok" : failed ? "bad" : "";
-      return `
-        <tr>
-          <td class="mono">${esc(u.unit)}</td>
-          <td>${esc(u.load)}</td>
-          <td><span class="pill ${cls}">${esc(u.active)}</span></td>
-          <td>${esc(u.sub)}</td>
-          <td class="muted">${esc(u.description)}</td>
-          <td class="row-actions">
-            <button class="btn btn-sm" data-svc="${esc(u.unit)}" data-svc-act="restart">Restart</button>
-            ${
-              active
-                ? `<button class="btn btn-danger btn-sm" data-svc="${esc(u.unit)}" data-svc-act="stop">Stop</button>`
-                : `<button class="btn btn-primary btn-sm" data-svc="${esc(u.unit)}" data-svc-act="start">Start</button>`
-            }
-          </td>
-        </tr>`;
-    })
-    .join("");
-}
-
-async function loadLogs() {
-  const unit = $("log-unit").value.trim();
-  const priority = $("log-priority").value;
-  const qs = new URLSearchParams({ lines: "150" });
-  if (unit) qs.set("unit", unit);
-  if (priority) qs.set("priority", priority);
-  const data = await api(`/api/logs?${qs}`);
-  $("logs-output").textContent = (data.lines || []).join("\n") || data.stderr || "(no log lines)";
-}
-
-async function loadStorage() {
-  const data = await api("/api/storage");
-  const mountsRows = (data.mounts || [])
-    .map(
-      (m) => `
-      <tr>
-        <td class="mono">${esc(m.target)}</td>
-        <td class="mono">${esc(m.source)}</td>
-        <td>${esc(m.fstype)}</td>
-        <td>${fmtBytes(m.used_bytes)} / ${fmtBytes(m.size_bytes)} (${esc(m.percent)})</td>
-      </tr>`
-    )
-    .join("");
-
-  $("storage-content").innerHTML = `
-    <div class="stack">
-      <div class="panel">
-        <h3>Mounted Filesystems</h3>
-        <table class="data-table">
-          <thead><tr><th>Mount</th><th>Device</th><th>Type</th><th>Usage</th></tr></thead>
-          <tbody>${mountsRows || `<tr><td colspan="4" class="muted">No mounts reported.</td></tr>`}</tbody>
-        </table>
-      </div>
-      <div class="panel">
-        <h3>Block Devices</h3>
-        <pre class="code-block">${esc(JSON.stringify(data.blockdevices, null, 2))}</pre>
-      </div>
-    </div>`;
-}
-
-async function loadNetwork() {
-  const data = await api("/api/network");
-  const ifRows = (data.interfaces || [])
-    .map((iface) => {
-      const addrs = (iface.addr_info || [])
-        .map((a) => `${a.local}/${a.prefixlen}`)
-        .join(", ");
-      const up = iface.operstate === "UP";
-      return `
-        <tr>
-          <td class="mono">${esc(iface.ifname)}</td>
-          <td><span class="pill ${up ? "ok" : ""}">${esc(iface.operstate || "UNKNOWN")}</span></td>
-          <td class="mono">${esc(addrs || "—")}</td>
-        </tr>`;
-    })
-    .join("");
-
-  $("network-content").innerHTML = `
-    <div class="stack">
-      <div class="panel">
-        <h3>Network Interfaces</h3>
-        <table class="data-table">
-          <thead><tr><th>Interface</th><th>State</th><th>Addresses</th></tr></thead>
-          <tbody>${ifRows}</tbody>
-        </table>
-      </div>
-      <div class="panel">
-        <h3>Firewall (firewalld)</h3>
-        <pre class="code-block">${esc(data.firewall?.summary || "No firewall info")}</pre>
-      </div>
-    </div>`;
-}
-
-function watchJob(id, title) {
-  if (state.jobEventSource) state.jobEventSource.close();
-  $("job-drawer").classList.remove("hidden");
-  $("job-title").textContent = title;
-  $("job-status-pill").textContent = "running";
-  $("job-status-pill").className = "pill warn";
-  $("job-output").textContent = "";
-  state.lastJobText = "";
-
-  const es = new EventSource(`/api/jobs/${id}/stream`);
-  state.jobEventSource = es;
-
-  es.addEventListener("snapshot", (ev) => {
-    const snap = JSON.parse(ev.data);
-    state.lastJobText = (snap.lines || []).join("\n");
-    $("job-output").textContent = state.lastJobText;
-    $("job-output").scrollTop = $("job-output").scrollHeight;
-  });
-
-  es.addEventListener("lines", (ev) => {
-    const { lines } = JSON.parse(ev.data);
-    if (lines?.length) {
-      state.lastJobText += (state.lastJobText ? "\n" : "") + lines.join("\n");
-      $("job-output").textContent = state.lastJobText;
-      $("job-output").scrollTop = $("job-output").scrollHeight;
+    function close(ok) {
+      veil.close();
+      if (ok) resolve();
+      else reject(new api.Refusal("cancelled", "Nothing was started."));
     }
-  });
 
-  es.addEventListener("done", (ev) => {
-    const { status, exit_code } = JSON.parse(ev.data);
-    $("job-status-pill").textContent =
-      status === "succeeded" ? "done" : `failed (exit ${exit_code ?? 1})`;
-    $("job-status-pill").className = `pill ${status === "succeeded" ? "ok" : "bad"}`;
-    es.close();
-    state.jobEventSource = null;
-    loadCurrentView();
-  });
-}
-
-function showJobError(title, message) {
-  $("job-drawer").classList.remove("hidden");
-  $("job-title").textContent = title;
-  $("job-status-pill").textContent = "error";
-  $("job-status-pill").className = "pill bad";
-  state.lastJobText = message;
-  $("job-output").textContent = message;
-}
-
-function connectTerminal() {
-  if (state.ws) state.ws.close();
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${location.host}/api/terminal`);
-  state.ws = ws;
-  const box = $("term-output");
-  box.textContent = "";
-  $("term-status").textContent = "Connecting...";
-
-  ws.onopen = () => {
-    $("term-status").textContent = "Connected (click terminal to type)";
-    box.focus();
-  };
-  ws.onmessage = (ev) => {
-    box.textContent += ev.data;
-    box.scrollTop = box.scrollHeight;
-  };
-  ws.onclose = () => {
-    $("term-status").textContent = "Disconnected";
-  };
-}
-
-function wireEvents() {
-  document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => setView(btn.dataset.view));
-  });
-
-  $("refresh-btn").addEventListener("click", loadCurrentView);
-  $("theme-toggle").addEventListener("click", () => {
-    const next = document.documentElement.dataset.mode === "dark" ? "light" : "dark";
-    document.documentElement.dataset.mode = next;
-  });
-
-  $("logout-btn").addEventListener("click", async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    location.reload();
-  });
-
-  $("recipe-search").addEventListener("input", renderRecipes);
-  $("recipe-scope").addEventListener("change", loadRecipes);
-  $("recipe-refresh-btn").addEventListener("click", async () => {
-    const res = await api("/api/recipe/action", {
-      method: "POST",
-      body: JSON.stringify({ action: "refresh", scope: $("recipe-scope").value }),
-    });
-    watchJob(res.job_id, "Refresh recipe sources");
-  });
-
-  $("recipe-sources-btn").addEventListener("click", async () => {
-    $("recipe-sources-panel").classList.toggle("hidden");
-    if (!$("recipe-sources-panel").classList.contains("hidden")) {
+    async function submit(event) {
+      if (event) event.preventDefault();
+      if (busy) return;
+      if (!password.value) {
+        password.focus();
+        return;
+      }
+      busy = true;
+      on.disabled = true;
+      on.textContent = "Turning on…";
+      error.classList.add("gone");
       try {
-        const data = await api(`/api/recipe/sources?scope=${$("recipe-scope").value}`);
-        $("recipe-sources-list").textContent = JSON.stringify(data, null, 2);
-      } catch (err) {
-        $("recipe-sources-list").textContent = err.message;
+        await api.adminOn(password.value);
+        password.value = "";
+        if (state.hello) state.hello.admin = true;
+        state.admin = true;
+        updateBar();
+        close(true);
+      } catch (failure) {
+        error.textContent = (failure && failure.text) || "That did not work.";
+        error.classList.remove("gone");
+        password.select();
+      } finally {
+        busy = false;
+        on.disabled = false;
+        on.textContent = "Turn on";
       }
     }
-  });
-  $("recipe-sources-close").addEventListener("click", () => {
-    $("recipe-sources-panel").classList.add("hidden");
-  });
 
-  $("source-add-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const res = await api("/api/recipe/action", {
-      method: "POST",
-      body: JSON.stringify({
-        action: "source-add",
-        scope: $("recipe-scope").value,
-        target: $("source-target").value,
-        local_path: $("source-local").checked,
-      }),
+    on.addEventListener("click", submit);
+    cancel.addEventListener("click", () => close(false));
+    password.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit(event);
     });
-    $("source-target").value = "";
-    watchJob(res.job_id, "Add recipe source");
-  });
-
-  $("recipe-tbody").addEventListener("click", async (e) => {
-    const srcBtn = e.target.closest("[data-recipe-source]");
-    if (srcBtn) {
-      openRecipeSource(srcBtn.dataset.recipeSource);
-      return;
-    }
-    const actBtn = e.target.closest("[data-recipe-act]");
-    if (actBtn) {
-      const action = actBtn.dataset.recipeAct;
-      const name = actBtn.dataset.recipeName;
-      const res = await api("/api/recipe/action", {
-        method: "POST",
-        body: JSON.stringify({ action, name, scope: $("recipe-scope").value }),
-      });
-      watchJob(res.job_id, `Recipe ${action} ${name}`);
-    }
-  });
-
-  $("source-close").addEventListener("click", () => {
-    $("recipe-source-drawer").classList.add("hidden");
-    document.querySelector(".split-recipe").classList.remove("with-source");
-  });
-
-  $("service-search").addEventListener("input", renderServices);
-  $("services-tbody").addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-svc-act]");
-    if (!btn) return;
-    try {
-      await api("/api/services/action", {
-        method: "POST",
-        body: JSON.stringify({ unit: btn.dataset.svc, action: btn.dataset.svcAct }),
-      });
-      await loadServices();
-    } catch (err) {
-      showJobError(`systemctl ${btn.dataset.svcAct} ${btn.dataset.svc}`, err.message);
-    }
-  });
-
-  $("log-fetch").addEventListener("click", loadLogs);
-  $("log-copy").addEventListener("click", () => {
-    navigator.clipboard.writeText($("logs-output").textContent || "");
-  });
-
-  $("job-copy-agent").addEventListener("click", () => {
-    navigator.clipboard.writeText(state.lastJobText || "");
-  });
-  $("job-close").addEventListener("click", () => {
-    $("job-drawer").classList.add("hidden");
-  });
-
-  $("term-connect").addEventListener("click", connectTerminal);
-  $("term-output").addEventListener("keydown", (e) => {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
-    e.preventDefault();
-    if (e.key === "Enter") state.ws.send("\r");
-    else if (e.key === "Backspace") state.ws.send("\x7f");
-    else if (e.key === "Tab") state.ws.send("\t");
-    else if (e.ctrlKey && e.key.length === 1) {
-      const code = e.key.toUpperCase().charCodeAt(0) - 64;
-      if (code >= 1 && code <= 26) state.ws.send(String.fromCharCode(code));
-    } else if (e.key.length === 1) {
-      state.ws.send(e.key);
-    }
-  });
-
-  $("login-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    $("login-error").classList.add("hidden");
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: $("login-user").value,
-          password: $("login-pass").value,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Sign in failed");
-      await boot();
-    } catch (err) {
-      $("login-error").textContent = err.message;
-      $("login-error").classList.remove("hidden");
-    }
+    password.focus();
   });
 }
+
+function askToTurnOff() {
+  return new Promise((resolve) => {
+    const keep = button("Keep it on");
+    const off = button("Turn off", { main: true });
+    const ask = el(
+      "div",
+      {
+        class: "ask",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": "Administrator access is on",
+        tabindex: "-1",
+      },
+      el("h2", {}, "Administrator access is on"),
+      el(
+        "p",
+        {},
+        "Changes to this server run as root. It turns off by itself when you sign out, when this session ends, and after 15 minutes without a click.",
+      ),
+      el("p", {}, "A run that has started finishes either way."),
+      el("div", { class: "row", style: "justify-content:flex-end" }, keep, off),
+    );
+
+    const veil = openVeil(ask, {
+      onEscape: () => {
+        veil.close();
+        resolve();
+      },
+    });
+
+    keep.addEventListener("click", () => {
+      veil.close();
+      resolve();
+    });
+    off.addEventListener("click", async () => {
+      off.disabled = true;
+      off.textContent = "Turning off…";
+      try {
+        await api.adminOff();
+        if (state.hello) state.hello.admin = false;
+        state.admin = false;
+        updateBar();
+      } catch {
+        // The session may have ended already; the bar follows the next hello.
+      }
+      veil.close();
+      resolve();
+    });
+    off.focus();
+  });
+}
+
+function updateBar() {
+  const access = state.accessButton;
+  if (access) {
+    const admin = !!state.admin;
+    access.className = `acc${admin ? " on" : ""}`;
+    access.replaceChildren(lock(admin), el("span", {}, admin ? "Administrator" : "Limited", el("i", {}, " access")));
+    access.setAttribute(
+      "aria-label",
+      admin ? "Administrator access is on. Press to turn it off." : "Limited access. Press to turn on administrator access.",
+    );
+  }
+  if (state.whoLabel) state.whoLabel.textContent = (state.hello && state.hello.user) || "";
+  placeLimited();
+}
+
+// The design's Limited screen: what limited access means, and the one button
+// that changes it. It sits after the page's own heading, as it does there.
+function placeLimited() {
+  if (!state.main || !state.page) return;
+  for (const node of state.limitedPanels) node.remove();
+  state.limitedPanels = [];
+  if (state.admin) return;
+  const notice = el(
+    "section",
+    { class: "panel" },
+    el(
+      "div",
+      { class: "row" },
+      el(
+        "p",
+        { style: "flex:1 1 420px" },
+        "You have limited access. You can read everything and change your own software. Changes for everyone need administrator access.",
+      ),
+      button("Turn on administrator access…", {
+        main: true,
+        onPress: () => {
+          askForAdmin().catch(() => {});
+        },
+      }),
+    ),
+  );
+  const heading = state.main.querySelector(".hd");
+  if (heading) {
+    // After the page's heading and the line or two that belong to it, before
+    // its content: where the design puts it.
+    let anchor = heading;
+    while (anchor.nextElementSibling && anchor.nextElementSibling.matches("p.dim")) {
+      anchor = anchor.nextElementSibling;
+    }
+    anchor.after(notice);
+  } else {
+    state.main.prepend(notice);
+  }
+  state.limitedPanels.push(notice);
+}
+
+// ---- a run in progress, one press away --------------------------------------
+
+function updateRunning() {
+  const node = state.runningButton;
+  if (!node) return;
+  if (!state.runs.length) {
+    node.classList.add("gone");
+    node.replaceChildren();
+    node.removeAttribute("aria-label");
+    node.removeAttribute("title");
+    return;
+  }
+  node.classList.remove("gone");
+  const words = state.runs.length === 1 ? "A change is running" : `${state.runs.length} changes are running`;
+  const titles = state.runs.map((run) => run.title || run.op || run.id).join("; ");
+  node.replaceChildren(el("span", {}, words));
+  node.setAttribute("aria-label", `${words}: ${titles}. Go to ${state.runs.length === 1 ? "it" : "them"}.`);
+  node.title = titles;
+}
+
+async function pollRuns() {
+  if (!state.signedIn || document.hidden) return;
+  let list;
+  try {
+    // The page asking by itself: not the person, so not use of administrator access.
+    list = await api.automatic(() => api.runs());
+  } catch {
+    return;
+  }
+  const active = list.filter((run) => run && !run.end && run.running !== false);
+  const before = state.runs.length;
+  state.runs = active;
+  updateRunning();
+  if (before > 0 && active.length === 0 && state.route && state.route.path !== "/run") {
+    readAgain(true);
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  pollRuns();
+  state.pollTimer = setInterval(pollRuns, 5000);
+  state.heartbeatTimer = setInterval(heartbeat, 15000);
+}
+
+function stopPolling() {
+  clearInterval(state.pollTimer);
+  clearInterval(state.heartbeatTimer);
+  state.pollTimer = 0;
+  state.heartbeatTimer = 0;
+}
+
+// ---- the server going away, and coming back ---------------------------------
+
+async function heartbeat() {
+  if (state.offline || !state.hello) return;
+  try {
+    const hello = await api.automatic(() => api.hello());
+    if (state.saidOffline) {
+      state.saidOffline = false;
+      paintStatus();
+    }
+    adopt(hello);
+  } catch {
+    goOffline();
+  }
+}
+
+function noticeFailure() {
+  if (state.offline || state.saidOffline) return;
+  state.saidOffline = true;
+  paintStatus();
+  heartbeat();
+}
+
+function adopt(hello) {
+  const before = state.hello || {};
+  const beforeSigned = !!(before.signed_in || before.signedIn);
+  state.hello = hello;
+  if (signedInNow() !== beforeSigned || before.user !== hello.user || before.roots !== hello.roots) {
+    render();
+    return;
+  }
+  state.admin = !!hello.admin;
+  if (!!before.admin !== !!hello.admin) updateBar();
+  if (state.saidOffline) {
+    state.saidOffline = false;
+    paintStatus();
+  }
+}
+
+async function goOffline() {
+  if (state.offline) return;
+  state.offline = true;
+  if (state.closeVeil) state.closeVeil();
+  document.documentElement.style.overflow = "";
+  leavePage();
+  state.signedIn = false;
+  stopPolling();
+  document.body.textContent = "";
+  const root = el(
+    "div",
+    { class: `rw rel ${mode()}` },
+    el(
+      "div",
+      { class: "gate" },
+      el(
+        "div",
+        { class: "ask", role: "status" },
+        el("h1", {}, "Waiting for the server"),
+        el("p", {}, "recweb is not answering. It may be restarting. This page keeps trying."),
+      ),
+    ),
+  );
+  document.body.append(root);
+  document.title = "Waiting for the server";
+
+  while (state.offline) {
+    await sleep(2000);
+    try {
+      const hello = await api.automatic(() => api.hello());
+      state.offline = false;
+      state.saidOffline = false;
+      state.hello = hello;
+      render();
+      return;
+    } catch {
+      // Keep asking: the server may be starting.
+    }
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ---- the page and the router ------------------------------------------------
+
+function parseHash() {
+  let raw = location.hash.replace(/^#/, "");
+  if (!raw || raw === "/") raw = DEFAULT_PATH;
+  const [pathPart, queryPart] = raw.split("?");
+  const parts = pathPart.split("/").filter(Boolean).map(decode);
+  const path = `/${parts.shift() || DEFAULT_PATH.slice(1)}`;
+  const query = new URLSearchParams(queryPart || "");
+  const first = parts[0] || "";
+  const params = {
+    path,
+    parts,
+    query,
+    name: first,
+    id: first,
+    place: query.get("place") || "",
+    runs: first.split(",").filter(Boolean),
+    raw,
+  };
+  // Every query key is also a name on the params, for ?unit=… and its kind.
+  for (const [key, value] of query) {
+    if (params[key] === undefined || params[key] === "") params[key] = value;
+  }
+  return { path, parts, query, params, raw };
+}
+
+function decode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+export function go(path) {
+  const next = `#${String(path).startsWith("/") ? path : `/${path}`}`;
+  if (location.hash === next) {
+    if (state.signedIn) show(parseHash(), false);
+  } else {
+    location.hash = next;
+  }
+}
+
+// The status line: what was read and when, unless a page says something of
+// its own (a run in progress, an open shell) while it draws.
+let statusFromPage = false;
+
+function readStatus(data) {
+  const at = new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const list = data && data.list;
+  if (list && Array.isArray(list.sources)) {
+    const used = new Set((list.recipes || []).map((recipe) => recipe.source));
+    const sources = list.sources.filter((source) => used.has(source.name));
+    if (sources.length === 0) return `No source has recipes, read at ${at}`;
+    if (sources.length === 1) return `Recipes from ${sources[0].title || sources[0].name}, read at ${at}`;
+    return `Recipes from ${sources.length} sources, read at ${at}`;
+  }
+  return `Read at ${at}`;
+}
+
+export function setStatus(text) {
+  statusFromPage = true;
+  state.statusText = text || "";
+  paintStatus();
+}
+
+export function flash(text) {
+  state.flashText = text || "";
+  paintStatus();
+  clearTimeout(state.flashTimer);
+  if (text) {
+    state.flashTimer = setTimeout(() => {
+      state.flashText = "";
+      paintStatus();
+    }, 4000);
+  }
+}
+
+export function setBadge(path, count) {
+  state.badges.set(path, Number(count) || 0);
+  for (const entry of state.railLinks) {
+    if (entry.path === path) paintBadge(entry, state.badges.get(path) || 0);
+  }
+}
+
+export function readAgain(auto = true) {
+  if (!state.signedIn) {
+    heartbeat();
+    return;
+  }
+  const route = parseHash();
+  // The terminal has nothing to read; asking again would end the person's shell.
+  if (route.path === "/terminal") return;
+  show(route, auto);
+}
+
+function paintStatus() {
+  if (!state.said) return;
+  if (state.flashText) state.said.textContent = state.flashText;
+  else if (state.saidOffline) state.said.textContent = "The server is not answering. Trying again…";
+  else state.said.textContent = state.statusText;
+}
+
+function leavePage() {
+  const page = state.page;
+  state.page = null;
+  if (page && typeof page.leave === "function") {
+    try {
+      page.leave();
+    } catch {
+      // The page is going; nothing it says now is waited for.
+    }
+  }
+}
+
+function markRail(route) {
+  const same = route.path === "/run" || route.path === "/program" ? "/installed" : route.path;
+  for (const entry of state.railLinks) {
+    const on = entry.path === same;
+    entry.link.classList.toggle("on", on);
+    if (on) entry.link.setAttribute("aria-current", "page");
+    else entry.link.removeAttribute("aria-current");
+  }
+  // On a phone the pages are the menu; choosing one closes it.
+  if (state.menu) state.menu.open = false;
+}
+
+function setTitle(route) {
+  const heading = state.main && state.main.querySelector("h1");
+  const words = heading && heading.textContent ? heading.textContent.trim() : "";
+  document.title = words || route.path.slice(1) || "recweb";
+}
+
+function failWith(error, route) {
+  if (!state.main) return;
+  state.main.textContent = "";
+  state.main.append(problem(error, () => show(route, true)));
+  setTitle(route);
+}
+
+async function show(route, auto) {
+  if (!state.signedIn) return;
+  const token = ++state.seq;
+  leavePage();
+  state.statusText = "";
+  paintStatus();
+  state.route = route;
+  state.params = route.params;
+  markRail(route);
+  // The terminal has nothing to read again.
+  if (state.againButton) state.againButton.hidden = route.path === "/terminal";
+  state.main.textContent = "";
+  state.main.append(el("p", { class: "dim" }, "Reading…"));
+
+  let module;
+  try {
+    const load = PAGES[route.path];
+    if (!load) throw new api.Refusal("bad-request", `There is no page called ${route.path}.`);
+    module = await load();
+  } catch (error) {
+    if (token === state.seq) failWith(error, route);
+    return;
+  }
+  if (token !== state.seq) return;
+
+  const page = module.page || module;
+  state.page = page;
+  let data;
+  try {
+    const read = typeof page.read === "function" ? () => page.read(route.params) : () => undefined;
+    data = auto ? await api.automatic(read) : await read();
+  } catch (error) {
+    if (token !== state.seq) return;
+    failWith(error, route);
+    return;
+  }
+  if (token !== state.seq) return;
+
+  state.main.textContent = "";
+  statusFromPage = false;
+  try {
+    const drawn = typeof page.draw === "function" ? page.draw(data, route.params) : undefined;
+    if (drawn !== undefined && drawn !== null) add(state.main, drawn);
+  } catch (error) {
+    failWith(error, route);
+    return;
+  }
+  if (!statusFromPage) {
+    state.statusText = readStatus(data);
+    paintStatus();
+  }
+  placeLimited();
+  setTitle(route);
+}
+
+function render() {
+  leavePage();
+  state.seq += 1;
+  build();
+  state.signedIn = signedInNow();
+  state.admin = !!(state.hello && state.hello.admin);
+
+  const hide = !state.signedIn;
+  state.gate.hidden = !hide;
+  for (const node of [state.menu, state.body, state.statusEl]) {
+    if (node) node.classList.toggle("gone", hide);
+  }
+  for (const node of [state.runningButton, state.accessButton, state.whoLabel, state.outButton]) {
+    if (node) node.classList.toggle("gone", hide);
+  }
+
+  if (hide) {
+    stopPolling();
+    state.runs = [];
+    updateRunning();
+    document.title = "Sign in";
+    setTimeout(() => {
+      if (state.gateUser && state.gateUser.isConnected) state.gateUser.focus();
+    }, 0);
+    return;
+  }
+
+  updateBar();
+  startPolling();
+  show(parseHash(), false);
+}
+
+// ---- starting ---------------------------------------------------------------
+
+api.onNeedsAdmin(askForAdmin);
+api.onOffline(noticeFailure);
+
+window.addEventListener("hashchange", () => {
+  if (state.signedIn) show(parseHash(), false);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !state.signedIn) return;
+  heartbeat();
+  pollRuns();
+  if (state.route && state.route.path !== "/run" && state.route.path !== "/terminal") {
+    readAgain(true);
+  }
+});
+
+window.addEventListener("recweb:run-end", () => {
+  pollRuns();
+});
+
+if (!location.hash) history.replaceState(null, "", `#${DEFAULT_PATH}`);
 
 async function boot() {
-  const me = await api("/api/auth/me");
-  if (!me.authenticated) {
-    $("login-screen").classList.remove("hidden");
-    $("app").classList.add("hidden");
+  try {
+    state.hello = await api.hello();
+  } catch {
+    goOffline();
     return;
   }
-  $("login-screen").classList.add("hidden");
-  $("app").classList.remove("hidden");
-  $("signed-user").textContent = me.username || "";
-  if (!me.dev_no_auth) $("logout-btn").classList.remove("hidden");
-  await loadOverview();
+  render();
 }
 
-wireEvents();
 boot();

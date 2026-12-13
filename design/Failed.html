@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One update failed</title>
+<link rel="stylesheet" href="./recweb.css">
+</head>
+<body style="margin:0">
+<div class="rw rel emberos dark">
+<header class="top"><a class="id" href="Overview.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C15.2 5.9 18.2 8.9 18.2 12.9C18.2 16.4 15.5 18.6 12 18.6C8.5 18.6 5.8 16.4 5.8 12.9C5.8 10.2 7.3 8.1 9.1 6.4C9.1 8.1 9.9 9.2 10.9 9.7C10.4 7.3 10.8 4.7 12 2.4ZM12 10.8C13.5 12.3 14.3 13.5 14.3 14.8C14.3 16.1 13.3 17 12 17C10.7 17 9.7 16.1 9.7 14.8C9.7 13.5 10.5 12.3 12 10.8Z" fill="currentColor" fill-rule="evenodd"></path><path d="M5.2 21.1H18.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg><span><b>basalt</b><span class="who">EmberOS 1.0</span></span></a><span class="sp hp"></span><a class="acc on" href="TurnOff.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5 7V5a3 3 0 0 1 5.6-1.5"></path></svg><span>Administrator<i> access</i></span></a><span class="who">admin</span><a class="acc out" href="SignIn.html">Sign out</a></header>
+<details class="mbtn"><summary>Pages</summary><nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a class="on" aria-current="page" href="Main.html"><span>Installed</span><span class="badge" aria-label="2 can be updated">2</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav></details>
+<div class="body">
+<nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a class="on" aria-current="page" href="Main.html"><span>Installed</span><span class="badge" aria-label="2 can be updated">2</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav>
+<main class="page">
+<div class="row" style="gap: 16px"><span class="tile" aria-hidden="true">u</span><div style="flex: 1 1 300px"><h1>Updated 3 of 4 programs</h1><p class="dim">btop, jq and gh are done. uv was not updated.</p></div></div><section class="panel wrong"><h2>The update to 0.13.7 was stopped</h2><p>uv 0.13.5 is still installed and works as before.</p></section><section class="panel "><dl class="facts"><dt>The issue</dt><dd>Updating uv from 0.13.5 to 0.13.7 stopped while downloading. The recipe tried to connect to 198.51.100.24:443, which is not on the recipe&#39;s list, so the sandbox refused it.</dd><dt>The list</dt><dd>The recipe&#39;s list allows: github.com, release-assets.githubusercontent.com</dd><dt>The recipe</dt><dd><span class="m">/usr/share/recipe/recipes/uv.rhai</span></dd><dt>The log</dt><dd><span class="m">/var/lib/recipe/logs/uv-20261213-091422</span></dd></dl></section><div class="row"><button class="b " type="button">Show the output</button><a class="b p" href="Running.html">Try again</a><a class="b " href="Main.html">Back</a><button class="b " type="button">Copy for agent</button></div><section class="panel "><div class="plan"><span>btop</span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Download</span></span><span class="s"><span class="sm skip" role="img" aria-label="Nothing to do">–</span><span>Build</span></span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Install</span></span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Clean up</span></span><span>jq</span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Download</span></span><span class="s"><span class="sm skip" role="img" aria-label="Nothing to do">–</span><span>Build</span></span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Install</span></span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Clean up</span></span><span><strong>uv</strong></span><span class="s"><span class="sm fail" role="img" aria-label="Failed"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"></path></svg></span><span>Download</span></span><span class="s"><span class="sm wait" role="img" aria-label="Not started">2</span><span>Build</span></span><span class="s"><span class="sm wait" role="img" aria-label="Not started">3</span><span>Install</span></span><span class="s"><span class="sm wait" role="img" aria-label="Not started">4</span><span>Clean up</span></span><span>gh</span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Download</span></span><span class="s"><span class="sm skip" role="img" aria-label="Nothing to do">–</span><span>Build</span></span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Install</span></span><span class="s"><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Clean up</span></span></div></section>
+</main>
+</div>
+<footer class="status"><span>uv was not updated</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+</div>
+</body>
+</html>

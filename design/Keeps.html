@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storage</title>
+<link rel="stylesheet" href="./recweb.css">
+</head>
+<body style="margin:0">
+<div class="rw rel emberos dark">
+<header class="top"><a class="id" href="Overview.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C15.2 5.9 18.2 8.9 18.2 12.9C18.2 16.4 15.5 18.6 12 18.6C8.5 18.6 5.8 16.4 5.8 12.9C5.8 10.2 7.3 8.1 9.1 6.4C9.1 8.1 9.9 9.2 10.9 9.7C10.4 7.3 10.8 4.7 12 2.4ZM12 10.8C13.5 12.3 14.3 13.5 14.3 14.8C14.3 16.1 13.3 17 12 17C10.7 17 9.7 16.1 9.7 14.8C9.7 13.5 10.5 12.3 12 10.8Z" fill="currentColor" fill-rule="evenodd"></path><path d="M5.2 21.1H18.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg><span><b>basalt</b><span class="who">EmberOS 1.0</span></span></a><span class="sp hp"></span><a class="acc on" href="TurnOff.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5 7V5a3 3 0 0 1 5.6-1.5"></path></svg><span>Administrator<i> access</i></span></a><span class="who">admin</span><a class="acc out" href="SignIn.html">Sign out</a></header>
+<details class="mbtn"><summary>Pages</summary><nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="5 can be updated">5</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a class="on" aria-current="page" href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav></details>
+<div class="body">
+<nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="5 can be updated">5</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a class="on" aria-current="page" href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav>
+<main class="page">
+<div class="hd"><div><h1>Recipe holds 1.5 GiB on this computer</h1><p>One line for each kind of what it keeps, with a way to remove it.</p></div><div class="row"><button class="b " type="button">Clean up everything not installed</button></div></div><section class="panel rows"><div class="r st"><div><strong>Installed programs</strong><small>The files of what is installed. A program is removed from Installed.</small></div><span>43.0 MiB</span><span class="end"><a class="b " href="Main.html">Show what is installed</a></span></div><div class="r st"><div><strong>Downloaded</strong><small>Downloads of programs that are not installed.</small></div><span>5.8 MiB</span><span class="end"><button class="b " type="button">Remove</button></span></div><div class="r st"><div><strong>Built</strong><small>Build material and results of programs that are not installed.</small></div><span>0 B</span><span class="end"><button class="b " type="button" disabled>Remove</button></span></div><div class="r st"><div><strong>Kept by choice</strong><small>Downloads and build material of installed programs that have the keep option.</small></div><span>0 B</span><span class="end"><button class="b " type="button" disabled>Remove</button></span></div><div class="r st"><div><strong>Unfinished runs</strong><small>What a run that was interrupted left behind.</small></div><span>0 B</span><span class="end"><button class="b " type="button" disabled>Remove</button></span></div><div class="r st"><div><strong>Build image</strong><small>The cached compiler image. It is fetched again when a recipe needs it.</small></div><span>1.4 GiB</span><span class="end"><button class="b " type="button">Remove</button></span></div><div class="r st"><div><strong>Logs</strong><small>Diagnostic logs of runs. In /var/lib/recipe/logs.</small></div><span>12.7 MiB</span><span class="end"><button class="b " type="button">Remove</button></span></div></section><section class="panel "><h2>Software of the system</h2><p class="dim">Recipe reports no size for the system&#39;s own software.</p></section><div class="row"><h2>What was done</h2><span class="dim">Newest first. Recipe keeps the newest entries of this record.</span></div><section class="panel rows"><div class="r need"><div><strong>Installed gh 2.102.0, from EmberOS recipes</strong></div><span class="dim end">9 December 2026 at 14:02 · for me</span></div><div class="r need"><div><strong>Installed zoxide 0.10.0, from EmberOS recipes</strong></div><span class="dim end">9 December 2026 at 13:58 · for me</span></div><div class="r need"><div><strong>Installed ripgrep 15.2.0, from EmberOS recipes</strong></div><span class="dim end">4 December 2026 at 10:20 · for everyone</span></div><div class="r need"><div><strong>Updated uv from 0.13.2 to 0.13.5, from EmberOS recipes</strong></div><span class="dim end">30 November 2026 at 08:45 · for everyone</span></div><div class="r need"><div><strong>Removed micro 2.0.14</strong></div><span class="dim end">30 November 2026 at 08:41 · for everyone</span></div></section>
+</main>
+</div>
+<footer class="status"><span>Recipes from 2 sources, read at 09:12</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# The account recweb serves from: no rights, no shell, and a home for the
+# certificate its helpers read.
+u recweb - "recweb server web console" /var/lib/recweb /usr/sbin/nologin

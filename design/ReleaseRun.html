@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installing release 1.1 into root B</title>
+<link rel="stylesheet" href="./recweb.css">
+</head>
+<body style="margin:0">
+<div class="rw rel emberos dark">
+<header class="top"><a class="id" href="Overview.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C15.2 5.9 18.2 8.9 18.2 12.9C18.2 16.4 15.5 18.6 12 18.6C8.5 18.6 5.8 16.4 5.8 12.9C5.8 10.2 7.3 8.1 9.1 6.4C9.1 8.1 9.9 9.2 10.9 9.7C10.4 7.3 10.8 4.7 12 2.4ZM12 10.8C13.5 12.3 14.3 13.5 14.3 14.8C14.3 16.1 13.3 17 12 17C10.7 17 9.7 16.1 9.7 14.8C9.7 13.5 10.5 12.3 12 10.8Z" fill="currentColor" fill-rule="evenodd"></path><path d="M5.2 21.1H18.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg><span><b>basalt</b><span class="who">EmberOS 1.0</span></span></a><span class="sp hp"></span><a class="acc on" href="TurnOff.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5 7V5a3 3 0 0 1 5.6-1.5"></path></svg><span>Administrator<i> access</i></span></a><span class="who">admin</span><a class="acc out" href="SignIn.html">Sign out</a></header>
+<details class="mbtn"><summary>Pages</summary><nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="5 can be updated">5</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav></details>
+<div class="body">
+<nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="5 can be updated">5</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav>
+<main class="page">
+<div class="hd"><div><h1>Installing release 1.1 into root B</h1><p>Root B is overwritten and updated. Root A is not changed.</p></div></div><div class="row"><button class="b" type="button">Stop</button><span class="dim">It stops after the current step. What is already done stays.</span></div><section class="panel "><ol class="seq"><li><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Step 1 of 5: Downloading and checking the release</span></li><li><span class="sm done" role="img" aria-label="Done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3"></path></svg></span><span>Step 2 of 5: Making the other root a copy of the booted root</span></li><li><span class="sm run" role="img" aria-label="Running">3</span><span>Step 3 of 5: Applying the release to the other root</span></li><li><span class="sm wait" role="img" aria-label="Not started">4</span><span>Step 4 of 5: Writing the other root&#39;s boot files</span></li><li><span class="sm wait" role="img" aria-label="Not started">5</span><span>Step 5 of 5: Checking the other root and starting it at the next boot, once</span></li></ol><div class="bar" role="img" aria-label="Progress: 47%"><i class="" style="width: 47%"></i></div><p class="dim">194 MiB of 412 MiB</p></section><div class="row"><h2>Output</h2><span class="sp"></span><button class="b " type="button">Copy for agent</button></div><pre class="code" style="min-height: 190px" tabindex="0" aria-label="Output"><span class="ln">$ sudo recab update --stop-on-stdin-close --json</span><span class="ln"><i>release 1.1 (serial 4): signature checked</i></span><span class="ln">root B is a copy of root A</span><span class="ln">applying release 1.1 to root B</span></pre>
+</main>
+</div>
+<footer class="status"><span>Installing the release: step 3 of 5</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+</div>
+</body>
+</html>

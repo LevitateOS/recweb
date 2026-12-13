@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rclone</title>
+<link rel="stylesheet" href="./recweb.css">
+</head>
+<body style="margin:0">
+<div class="rw rel emberos dark">
+<header class="top"><a class="id" href="Overview.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C15.2 5.9 18.2 8.9 18.2 12.9C18.2 16.4 15.5 18.6 12 18.6C8.5 18.6 5.8 16.4 5.8 12.9C5.8 10.2 7.3 8.1 9.1 6.4C9.1 8.1 9.9 9.2 10.9 9.7C10.4 7.3 10.8 4.7 12 2.4ZM12 10.8C13.5 12.3 14.3 13.5 14.3 14.8C14.3 16.1 13.3 17 12 17C10.7 17 9.7 16.1 9.7 14.8C9.7 13.5 10.5 12.3 12 10.8Z" fill="currentColor" fill-rule="evenodd"></path><path d="M5.2 21.1H18.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg><span><b>basalt</b><span class="who">EmberOS 1.0</span></span></a><span class="sp hp"></span><a class="acc on" href="TurnOff.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5 7V5a3 3 0 0 1 5.6-1.5"></path></svg><span>Administrator<i> access</i></span></a><span class="who">admin</span><a class="acc out" href="SignIn.html">Sign out</a></header>
+<details class="mbtn"><summary>Pages</summary><nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a class="on" aria-current="page" href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="5 can be updated">5</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav></details>
+<div class="body">
+<nav class="rail" aria-label="Pages">
+<div class="g">Recipe</div>
+<a class="on" aria-current="page" href="Browse.html"><span>Browse</span></a>
+<a href="Main.html"><span>Installed</span><span class="badge" aria-label="5 can be updated">5</span></a>
+<a href="Sources.html"><span>Sources</span></a>
+<a href="Keeps.html"><span>Storage</span></a>
+<div class="g">Recab</div>
+<a href="Roots.html"><span>The two roots</span></a>
+<div class="g">Server</div>
+<a href="Overview.html"><span>Overview</span></a>
+<a href="Services.html"><span>Services</span></a>
+<a href="Logs.html"><span>Logs</span></a>
+<a href="Disks.html"><span>Disks</span></a>
+<a href="Network.html"><span>Network</span></a>
+<a href="Terminal.html"><span>Terminal</span></a>
+</nav>
+<main class="page">
+<a class="back" href="Browse.html">‹ All software</a><div class="row" style="align-items: flex-start; gap: 16px"><span class="tile big" aria-hidden="true">r</span><div style="flex: 1 1 360px"><h1>rclone</h1><p>File synchronisation for cloud storage</p><p class="dim">Version 1.76.0 in the recipe · Utilities · from EmberOS recipes</p></div><div class="col" style="width: auto; align-items: flex-end"><div class="row"><a class="b p" href="Running.html">Update</a><a class="b " href="Remove.html">Remove</a></div><span class="dim">Update starts at once</span></div></div><p class="warn">What it may use changes: Network: it may now also reach raw.githubusercontent.com.</p><div class="wide"><div class="col" style="width: 100%; gap: 14px"><section class="panel "><h2>State</h2><p>Installed, version 1.75.2.</p><p>Update: the recipe installs 1.76.0, the installed version is 1.75.2.</p><p class="dim">Upstream has nothing newer than 1.76.0.</p></section><section class="panel "><h2>Where it is</h2><dl class="facts"><dt>For everyone, in the running root (A)</dt><dd>Version 1.75.2 · installed on 30 November 2026 · active now</dd><dt>In the other root (B)</dt><dd>Version 1.75.2 · active when root B is started</dd><dt>For me</dt><dd>Not installed</dd></dl></section><section class="panel "><h2>What it may use</h2><p class="dim">What the recipe allows while it runs. The sandbox refuses anything else.</p><dl class="facts"><dt>Network</dt><dd>github.com, release-assets.githubusercontent.com, <span class="warn">raw.githubusercontent.com</span>. Nothing else.</dd><dt>Download</dt><dd>up to 35.4 MiB</dd><dt>Disk</dt><dd>the standard limit</dd><dt>Time</dt><dd>up to 5 minutes</dd><dt>Your files</dt><dd>none while it is built</dd></dl></section></div><div class="col" style="width: 100%; gap: 14px"><section class="panel "><h2>What comes with it</h2><dl class="facts"><dt>It adds</dt><dd>the command rclone</dd><dt>Licence</dt><dd>MIT</dd><dt>Home page</dt><dd><a class="l" href="https://rclone.org">rclone.org</a></dd><dt>About</dt><dd>Copies and synchronises files between local storage and cloud services.</dd></dl></section><section class="panel"><div class="row"><h2>The recipe</h2><span class="dim">from EmberOS recipes</span><span class="sp"></span><button class="b " type="button">Read it</button></div><p class="dim">rclone.rhai, pinned to commit 3f1c09a7d2</p></section><a class="back l" href="Program.html">One step at a time ›</a></div></div>
+</main>
+</div>
+<footer class="status"><span>Recipes from 2 sources, read at 09:12</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+</div>
+</body>
+</html>

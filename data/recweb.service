@@ -6,9 +6,23 @@ After=network.target
 
 [Service]
 Type=simple
+User=recweb
+Group=recweb
+StateDirectory=recweb
 ExecStart=/usr/bin/recweb --idle-exit-secs 900
 Restart=on-failure
 RestartSec=2
+
+# recweb must not imply NoNewPrivileges, directly or through anything that sets
+# it: the helpers it starts inherit it too, and Recipe needs to raise
+# privileges of its own. That rules out DynamicUser=, NoNewPrivileges=true,
+# SystemCallFilter=, ProtectSystem=, ProtectHome=, PrivateTmp=, PrivateDevices=
+# and every Restrict* setting.
+#
+# KillMode=process leaves a change going when recweb stops; it does not need
+# recweb to finish.
+
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target

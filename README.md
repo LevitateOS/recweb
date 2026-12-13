@@ -1,30 +1,147 @@
 # recweb
 
-**recweb** is the bespoke server web console for **EmberOS** (and works on **LevitateOS** and **AcornOS** as well). Instead of wrapping upstream Cockpit (which assumes `dnf`, PackageKit, and `rpm-ostree`), `recweb` speaks natively to **Recipe**, **recab**, **recupdate**, and standard Linux server tooling.
+The web console for **EmberOS**, **LevitateOS** and **AcornOS**: the desktop
+apps' pages in a browser, plus the pages a server needs. It runs a fixed list
+of `recipe`, `recab` and `recupdate` operations, shows their JSON, plays their
+machine events and streams their output. It decides nothing about software,
+roots or releases: what a page cannot get from a command, the command learns.
 
-## Features
+What it must do is in [`REQUIREMENTS.md`](REQUIREMENTS.md), how it is built is
+in [`PLAN.md`](PLAN.md), and the screens are in [`design/`](design) (open
+`design/Main.html`). The desktop apps in `tools/gui` are the specification of
+the wording and of the commands; the requirements win where they disagree.
 
-- **Recipe** — browse the catalog, inspect read-only `.rhai` recipe source, view proprietary flags and Ginux `NEEDS` isolation declarations, install/update/remove software (personal or system scope) with live streaming output, manage recipe sources, and check history/storage.
-- **System (`recab` / `recupdate`)** — adapts automatically to the installation mode:
-  - **A/B (`recab`)**: view the locked booted root and the unlocked other root, run **Make the other root a copy of the booted root**, install system updates into the unlocked root, or boot the other root next.
-  - **Mutable (`recupdate`)**: check and apply signed updates directly on single-root systems without any A/B UI.
-- **Server ops** — Overview (CPU, memory, load, uptime, OS identity), systemd Services, Journal Logs, Storage (`lsblk` / `df`), Networking & Firewall (`ip`, `nmcli`, `firewall-cmd`), and an interactive Web Terminal (PTY over WebSocket).
-- **Zero external runtime dependencies** — single Rust binary with the UI embedded, zero CDN requests, systemd socket-activated on port `9090` (0 RAM when idle), automatically styled from the OS identity (EmberOS satin red, LevitateOS forest green, AcornOS walnut brown).
-- **No embedded AI agent** — includes a one-click **Copy for agent** clipboard button on command output and failures, never an embedded agent or picker.
+## What it does
+
+- **Recipe** — browse the catalog and read a recipe, install, update and remove
+  software for yourself or for everyone, see the marks for updates and newer
+  upstream versions, update everything at once, manage sources, and see what
+  the store holds and what was done to it.
+- **The two roots** (`recab`) — the booted root and the other one, making the
+  other a copy, updating it, starting it at the next boot, settings that the
+  previous release still hides, and the questions before a copy, a release or
+  a restart.
+- **Updater** (`recupdate`, one-root systems) — the installed release, the
+  daily check's answer, checking, installing, finishing an interrupted install
+  and restarting.
+- **The server** — overview, services, logs, disks, network and the firewall,
+  and a terminal in the browser.
+- Every change is a run with its own folder: plan and progress, Stop, the
+  output, and the result. Following a run reads that folder, so a run survives
+  the browser being closed, recweb being stopped and the next start of recweb.
+
+There is no embedded agent and no rule of its own. "Copy for agent" copies
+text; it does nothing else.
+
+## Signing in
+
+recweb links no PAM, so it asks the system's own `su` from an account with no
+rights: the password is written only after `Password: ` was seen, the session
+starts as the person who typed it, and an account without a password or whose
+password has expired is refused. Root may not sign in. What cannot be done
+this way — changing an expired password, a second factor — is said in the
+message; the person can use SSH.
+
+**Administrator access** is the second, one-time question in the top bar. It
+starts root's helper through `sudo -k -S`, and from then on changes for the
+whole system run as root without asking again, until it is turned off, the
+person signs out, or 15 minutes pass without a request the person made.
+Reading pages and changing your own software keep running as you. sudo decides
+who may have it: an account sudo refuses can still sign in and is told why.
 
 ## Running
 
-```bash
-# Socket-activated via systemd (production)
+```sh
+# Through systemd: the first connection starts it and it stops when idle.
 systemctl enable --now recweb.socket
 
 # Standalone
 recweb --bind 0.0.0.0:9090
 
-# Local preview without login (localhost only)
-recweb --bind 127.0.0.1:9090 --dev-no-auth
+# A preview on loopback, no sign-in, naming stand-in programs (see below)
+recweb --dev --bind 127.0.0.1:9090
 ```
+
+It must not run as root, with or without `--dev`. HTTPS is used on every
+address except loopback. The certificate is `/var/lib/recweb/server.crt` and
+`server.key`; without one, recweb makes one for the host name and its
+addresses, valid for two years, and makes it again when it has expired. Plain
+HTTP on the TLS port answers with a redirect.
+
+`--idle-exit-secs N` ends it after N seconds with nobody signed in and no open
+connection. Runs do not keep it alive: they do not need it. The installed
+service uses 900.
+
+### `--dev`
+
+Loopback and plain HTTP only. It starts `recweb session --dev` as whoever runs
+it, so there is no sign-in, and prints one address with a random token; that
+address sets the cookie, and without it nothing is answered. Administrator
+access starts `$RECWEB_ADMIN_HELPER recweb session --root --dev`, which need
+not be root. These name the stand-in programs and facts; only with `--dev`:
+
+| Variable | What it names |
+| --- | --- |
+| `RECWEB_RECIPE` | the `recipe` program |
+| `RECWEB_RECAB` | the `recab` program |
+| `RECWEB_RECUPDATE` | the `recupdate` program |
+| `RECWEB_REBOOT` | the restart program |
+| `RECWEB_ADMIN_HELPER` | what runs root's helper instead of `sudo` |
+| `RECWEB_AB` | `1`: two roots, `0`: one, unset: decide from recab's markers |
+| `RECWEB_RECIPE_STORE` | the store the `--package-root` reads use |
+| `RECWEB_RECUPDATE_STATE` | where `available.json` is |
+| `RECWEB_RELEASE_FILE` | the release file the system was built from |
+| `RECWEB_RUNS` | where root's runs live in development |
+
+The stand-ins are `tools/gui/recipe/fixtures/recipe`, `tools/gui/recab/fixtures/recab`
+(and its `root-helper` and `reboot`) and `tools/gui/updater/fixtures/recupdate`.
+
+## Sessions and runs
+
+A session is in memory and ends by signing out, after 12 hours, or when its
+helper ends. The cookie is 32 random bytes, `HttpOnly; SameSite=Strict`, and
+`Secure` except on loopback. Every `POST` and the terminal's WebSocket must
+carry an `Origin` equal to the host asked for. On loopback only `localhost`,
+`127.0.0.1` and `[::1]` are answered, on any port, so an SSH tunnel works and
+another name pointed at the machine does not.
+
+A run (`recweb run`) gets its task as one JSON line, makes its folder, detaches
+into its own session and writes:
+
+| File | Holds |
+| --- | --- |
+| `run.json` | what it is, the command as it is shown, who started it, and a lock while it lives |
+| `output.jsonl` | one line per line of the command: its JSON events, and everything else as text |
+| `end.json` | the exit code or signal and the command's answer |
+| `control` | a socket for Stop |
+
+Root's runs are in `/var/lib/recweb-runs/`, a person's in
+`~/.local/state/recweb/runs/`. The newest 50 are kept. A run with no
+`end.json` and no lock was cut off; the page says so rather than guessing how
+it ended. Stopping closes the command's standard input (and sends it `TERM`
+for a person's own run), so the command stops at its next safe point. The
+systemd unit has `KillMode=process`, so stopping recweb leaves runs alone.
+
+## The terminal
+
+A pseudo-terminal in the person's helper: the login shell of the account, as a
+login shell in the home folder, in xterm.js over a WebSocket. It is the
+person's own shell; administrator access does not reach it, so `sudo` is typed
+there as in any terminal. Leaving the page ends the shell.
+
+## Files
+
+| Path | What |
+| --- | --- |
+| `src/server/` | HTTP, TLS, assets, signing in, the API and the terminals' sockets |
+| `src/session.rs`, `src/admin.rs` | the person's helper and root's helper |
+| `src/ops.rs`, `src/ops/` | the operation table: arguments, command and answer |
+| `src/run.rs`, `src/wire.rs` | a run and the JSON lines between the processes |
+| `web/` | the page: plain ES modules, no framework and no build step |
+| `web/vendor/`, `web/fonts/` | xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |
+| `data/` | the systemd socket and service, the sysusers entry and the firewall service |
 
 ## Licence
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
+your option. The fonts and xterm.js keep their own licences.
