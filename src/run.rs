@@ -98,7 +98,7 @@ fn begin(task: &RunTask, root: bool, dir: &Path) -> anyhow::Result<Begun> {
 
     // The control socket, before anything is announced: a Stop may come at once.
     let before = unsafe { libc::umask(0o177) };
-    let listener = at_control(dir, |control| UnixListener::bind(control));
+    let listener = at_control(dir, UnixListener::bind);
     unsafe { libc::umask(before) };
     let listener = listener
         .with_context(|| format!("could not make the run's socket in {}", dir.display()))?;
@@ -193,7 +193,7 @@ fn prune(base: &Path) {
         .flatten()
         .filter_map(|entry| Some((read_record(&entry.path())?.started, entry.path())))
         .collect();
-    runs.sort_by(|a, b| b.0.cmp(&a.0));
+    runs.sort_by_key(|run| std::cmp::Reverse(run.0));
     for (_, path) in runs.into_iter().skip(KEPT - 1) {
         // `run.json` first: without it a half-removed run is no run any more.
         if !locked(&path) && fs::remove_file(path.join("run.json")).is_ok() {
@@ -352,7 +352,6 @@ struct Sink {
 impl Sink {
     fn new(path: PathBuf) -> Self {
         let file = OpenOptions::new()
-            .write(true)
             .create(true)
             .append(true)
             .open(path)

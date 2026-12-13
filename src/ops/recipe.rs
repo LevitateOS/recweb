@@ -262,8 +262,8 @@ fn words(arguments: &[&str]) -> Vec<String> {
 
 fn keep_words(keep: Keep) -> Vec<String> {
     match keep {
-        Keep::Keep => vec!["--keep".to_string()],
-        Keep::NoKeep => vec!["--no-keep".to_string()],
+        Keep::On => vec!["--keep".to_string()],
+        Keep::Off => vec!["--no-keep".to_string()],
         Keep::AsIs => Vec::new(),
     }
 }

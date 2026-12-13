@@ -174,7 +174,7 @@ const SLACK: usize = 200;
 ///   --reverse`, where the moment is the cursor entry's own (`until`, from
 ///   [`cursor_moment`]), with [`SLACK`] lines more; `logs` drops everything up
 ///   to and including the cursor's entry.
-/// In both of the last two the page is turned round to oldest first.
+///   In both of the last two the page is turned round to oldest first.
 fn log_command(query: &LogQuery, until: Option<&str>) -> Vec<String> {
     let mut arguments = vec![
         tool("journalctl"),
@@ -439,7 +439,7 @@ fn who(_read: &Ctx) -> Result<Value, Failure> {
         }
     }
     let mut others = Vec::new();
-    for record in bytes.unwrap_or_default().chunks_exact(UTMP_RECORD) {
+    for record in bytes.unwrap_or_default().as_chunks::<UTMP_RECORD>().0 {
         let kind = i16::from_ne_bytes([record[0], record[1]]);
         if kind != USER_PROCESS {
             continue;

@@ -188,8 +188,8 @@ impl Place {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keep {
     AsIs,
-    Keep,
-    NoKeep,
+    On,
+    Off,
 }
 
 const PLACE: Argument = Argument::new("place", Kind::Place);
@@ -638,8 +638,8 @@ impl Call {
     /// `keep`: true, false, or absent.
     pub fn keep(&self) -> Keep {
         match self.args.get("keep").and_then(Value::as_bool) {
-            Some(true) => Keep::Keep,
-            Some(false) => Keep::NoKeep,
+            Some(true) => Keep::On,
+            Some(false) => Keep::Off,
             None => Keep::AsIs,
         }
     }
@@ -693,12 +693,10 @@ impl Call {
                     ));
                 }
             }
-            "logs.read" => {
-                if self.text("before").is_some() && self.text("after").is_some() {
-                    return Err(bad_request(
-                        "`logs.read` reads older lines before a cursor, or newer ones after it, not both.",
-                    ));
-                }
+            "logs.read" if self.text("before").is_some() && self.text("after").is_some() => {
+                return Err(bad_request(
+                    "`logs.read` reads older lines before a cursor, or newer ones after it, not both.",
+                ));
             }
             _ => {}
         }

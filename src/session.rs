@@ -1199,7 +1199,7 @@ fn run_stop(ctx: &Arc<Ctx>, args: &Value) -> Result<Value, Failure> {
     if root_run && !ctx.root {
         return forward(ctx, "run.stop", args.clone());
     }
-    at_control(&dir, |control| UnixStream::connect(control))
+    at_control(&dir, UnixStream::connect)
         .and_then(|mut stream| stream.write_all(b"stop"))
         .map_err(|_| gone("That run has already ended."))?;
     Ok(json!({}))
