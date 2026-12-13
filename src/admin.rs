@@ -2,7 +2,7 @@
 //! it. The password is written only after `sudo` asks, and nothing follows it
 //! but the hello.
 
-use crate::session::{Link, Spawn, StartError};
+use crate::session::{one_password, Link, Spawn, StartError};
 use crate::wire::{Failure, FailureKind};
 use std::path::PathBuf;
 
@@ -13,6 +13,9 @@ const PROMPT: &str = "recweb-asks:";
 /// it is root. In development it is `$RECWEB_ADMIN_HELPER recweb session
 /// --root --dev`, which need not be root.
 pub fn start(dev: bool, user: &str, password: &str) -> Result<Link, Failure> {
+    if !one_password(password) {
+        return Err(wrong_password());
+    }
     let spawn = if dev {
         let (program, args) = match std::env::var("RECWEB_ADMIN_HELPER") {
             Ok(helper) if !helper.is_empty() => (
@@ -20,7 +23,7 @@ pub fn start(dev: bool, user: &str, password: &str) -> Result<Link, Failure> {
                 vec!["recweb", "session", "--root", "--dev"],
             ),
             _ => (
-                current_exe()?,
+                crate::program().to_path_buf(),
                 vec!["session", "--root", "--dev"],
             ),
         };
@@ -44,7 +47,7 @@ pub fn start(dev: bool, user: &str, password: &str) -> Result<Link, Failure> {
                 "-p".to_string(),
                 PROMPT.to_string(),
                 "--".to_string(),
-                current_exe()?.display().to_string(),
+                crate::program().display().to_string(),
                 "session".to_string(),
                 "--root".to_string(),
             ],
@@ -67,13 +70,8 @@ pub fn start(dev: bool, user: &str, password: &str) -> Result<Link, Failure> {
     Ok(link)
 }
 
-fn current_exe() -> Result<PathBuf, Failure> {
-    std::env::current_exe().map_err(|error| {
-        Failure::new(
-            FailureKind::Failed,
-            format!("Could not find this program: {error}"),
-        )
-    })
+fn wrong_password() -> Failure {
+    Failure::new(FailureKind::BadPassword, "That password is not right.")
 }
 
 fn refused(dev: bool, error: StartError) -> Failure {
@@ -102,8 +100,8 @@ fn refused(dev: bool, error: StartError) -> Failure {
                 .map(|line| line.strip_prefix(PROMPT).unwrap_or(line).trim())
                 .unwrap_or("")
                 .to_string();
-            if all.contains("Sorry, try again") {
-                Failure::new(FailureKind::BadPassword, "That password is not right.")
+            if all.contains("Sorry, try again") || all.contains("incorrect password attempt") {
+                wrong_password()
             } else if all.contains("not in the sudoers file") {
                 Failure::new(
                     FailureKind::NotAllowed,

@@ -96,13 +96,11 @@ pub enum FailureKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Pushed {
-    /// Lines of a run being followed.
-    Lines {
-        watch: String,
-        lines: Vec<OutputLine>,
-    },
+    /// Lines of a run being followed. `watch` is the number the server picked
+    /// for the stream that follows it.
+    Lines { watch: u64, lines: Vec<OutputLine> },
     /// The end of the run being followed.
-    WatchEnd { watch: String, end: RunEnd },
+    WatchEnd { watch: u64, end: RunEnd },
     /// Terminal bytes, base64 so that every byte survives the line.
     TermData { term: u64, data: String },
     /// Another program than the shell has the terminal.
@@ -169,13 +167,15 @@ pub struct RunRecord {
 }
 
 /// One entry of `runs.list`: the run's `run.json`, with its end when there is
-/// one. A missing `end` on a run that is not locked means it was cut off.
+/// one. Neither `end` nor `running` means it was cut off.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListedRun {
     #[serde(flatten)]
     pub record: RunRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<RunEnd>,
+    /// Its lock is held.
+    pub running: bool,
 }
 
 /// One line of `output.jsonl`: a JSON event, or anything else the command said.

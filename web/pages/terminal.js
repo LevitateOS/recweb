@@ -6,10 +6,11 @@
 
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
-import { openTerminal } from "../api.js";
+import { hello, openTerminal } from "../api.js";
 import { el } from "../kit/dom.js";
 import { setStatus } from "../kit/frame.js";
-import { button } from "../kit/panel.js";
+import { button, head, panel, stack } from "../kit/panel.js";
+import { quiet } from "../kit/words.js";
 
 let socket = null;
 let terminal = null;
@@ -20,22 +21,8 @@ let note = null;
 let closeButton = null;
 let busy = false;
 let ended = false;
-
-function stack(...children) {
-  return el(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:14px;width:100%;min-width:0" },
-    ...children,
-  );
-}
-
-function head(title, detail, actions) {
-  const left = el("div", null, el("h1", null, title));
-  if (detail) left.append(el("p", null, detail));
-  const node = el("div", { class: "hd" }, left);
-  if (actions && actions.length) node.append(el("div", { class: "row" }, ...actions));
-  return node;
-}
+// Where the question about leaving is drawn.
+let askSlot = null;
 
 function look() {
   const root = document.querySelector(".rw");
@@ -52,6 +39,7 @@ function look() {
   };
 }
 
+// Closing or reloading the tab.
 function warnLeaving(event) {
   if (!busy) return;
   event.preventDefault();
@@ -240,10 +228,11 @@ export const page = {
   path: "/terminal",
 
   async read() {
-    return {};
+    const who = await quiet(hello());
+    return { user: who && who.user ? who.user : "" };
   },
 
-  draw() {
+  draw(data) {
     stopShell();
     const view = stack();
     const openButton = button("New shell", {
@@ -263,18 +252,15 @@ export const page = {
     view.append(
       head(
         "Terminal",
-        "This is your own shell, as you signed in. Administrator access does not reach it: use sudo here.",
+        `A shell as ${data && data.user ? data.user : "you"}. Administrator access does not reach it: use sudo here. Leaving this page ends the shell.`,
         [openButton, closeButton],
       ),
     );
+    askSlot = el("div", { style: "display:contents" });
     note = el("p", null, "");
     note.style.display = "none";
-    host = el("div", {
-      class: "terminal",
-      style:
-        "height:min(70vh,560px);min-height:320px;padding:6px;border:1px solid var(--hair);border-radius:4px;background:var(--sunken);overflow:hidden",
-    });
-    view.append(note, host);
+    host = el("div", { class: "termbox" });
+    view.append(askSlot, note, host);
     try {
       startShell();
     } catch (error) {
@@ -283,9 +269,36 @@ export const page = {
     return view;
   },
 
+  // The frame asks before it leaves for another address, however the person
+  // goes. While a program runs in the shell, the person is asked first; the
+  // shell is ended only by leaving, after the answer.
+  canLeave() {
+    if (!busy || !askSlot) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const answer = (leaving) => {
+        askSlot.replaceChildren();
+        if (!leaving && terminal) terminal.focus();
+        resolve(leaving);
+      };
+      const stay = button("Stay here", { main: true, onPress: () => answer(false) });
+      const question = panel(
+        "Leave the terminal?",
+        { tone: "open" },
+        el("p", {}, "A program is running in this shell. Leaving this page ends the shell, and the program with it."),
+        el("div", { class: "row" }, stay, button("Leave and end it", { onPress: () => answer(true) })),
+      );
+      question.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") answer(false);
+      });
+      askSlot.replaceChildren(question);
+      stay.focus();
+    });
+  },
+
   leave() {
     stopShell();
     host = null;
+    askSlot = null;
     note = null;
     closeButton = null;
   },

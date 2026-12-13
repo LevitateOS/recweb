@@ -15,6 +15,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const WOFF2: &str = "font/woff2";
+const TEXT: &str = "text/plain; charset=utf-8";
 
 macro_rules! asset {
     ($path:literal, $kind:expr, $file:literal) => {
@@ -63,6 +64,9 @@ pub static ASSETS: &[Asset] = &[
         WOFF2,
         "fonts/noto-sans-mono.woff2"
     ),
+    asset!("/vendor/LICENSE-xterm", TEXT, "vendor/LICENSE-xterm"),
+    asset!("/vendor/LICENSE-addon-fit", TEXT, "vendor/LICENSE-addon-fit"),
+    asset!("/fonts/OFL.txt", TEXT, "fonts/OFL.txt"),
 ];
 
 /// The file a browser asked for, by the path it asked for.

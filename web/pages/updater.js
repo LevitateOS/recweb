@@ -2,72 +2,27 @@
 // exists, installing it in place, finishing an update that stopped, and the
 // restart. The Updater app's page. Brief 5.
 
-import { ask, change } from "../api.js";
+import { ask, change, hello, runs } from "../api.js";
 import { el } from "../kit/dom.js";
-import { button, panel, problem } from "../kit/panel.js";
+import { button, head, panel, problem, say, stack } from "../kit/panel.js";
 import { before } from "../kit/before.js";
-import { askRestart, releaseCard } from "../kit/release.js";
+import {
+  adminLine,
+  askRestart,
+  installedWords,
+  releaseCard,
+  releaseState,
+  restartNow,
+  whatRunSaid,
+} from "../kit/release.js";
 import { go, readAgain } from "../kit/frame.js";
-import { bytes } from "../kit/words.js";
-
-// What every page of brief 5 says about the password: the person turns
-// administrator access on once, and `change()` asks when it is off.
-const ADMIN = "If administrator access is off, your password is asked before it starts.";
-
-// The frame makes .page a column with a gap for each of its children; a page
-// returns one element, so its sections are stacked here.
-const STACK = "display: flex; flex-direction: column; gap: 14px; max-width: 1160px; width: 100%";
-
-function body(...children) {
-  return el("div", { style: STACK }, ...pack(children));
-}
-
-function pack(list) {
-  return list.filter((one) => one !== null && one !== undefined && one !== false);
-}
-
-const say = (text) => el("p", {}, text);
-const heading = (text) => el("div", { class: "hd" }, el("div", {}, el("h1", {}, text)));
-
-const OS_NAMES = { emberos: "EmberOS", levitateos: "LevitateOS", acornos: "AcornOS" };
-
-// "LevitateOS 1.0"; "release 1.0" when the system is not named; empty when the
-// release this system runs could not be read.
-function installedText(known) {
-  const installed = (known && known.installed) || {};
-  const byCheck = (known && known.check && known.check.installed) || {};
-  const version = installed.version || byCheck.version || "";
-  if (!version) return "";
-  const os = installed.os || (known && known.check && known.check.os) || "";
-  const name = OS_NAMES[os] || os;
-  return name ? `${name} ${version}` : `release ${version}`;
-}
-
-// The Updater app keeps, per person, the release installed through it and
-// whether an install finished through it at all (QSettings). The browser keeps
-// the same two facts; the page of a finished `recupdate apply` writes them
-// (web/kit/release.js).
-const RESTART_FOR = "recweb.updater.restartFor";
-const INSTALLED = "recweb.updater.installed";
-
-function stored(key) {
-  try {
-    return window.localStorage.getItem(key) || "";
-  } catch {
-    return "";
-  }
-}
-
-function forget(key) {
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // Nothing to forget.
-  }
-}
+import { bytes, quiet } from "../kit/words.js";
 
 let data = null;
 let root = null;
+// What the card says now: a check made on this page can end an interrupted update's notice.
+let current = null;
+let interruptedSlot = null;
 
 // ---------------------------------------------------------------- drawing
 
@@ -78,41 +33,20 @@ function replacePage(element) {
 function show() {
   if (!data.known) {
     replacePage(
-      body(
-        heading("Updater"),
-        problem(data.problem || { kind: "failed", text: "The release of this system could not be read." }, () => readAgain()),
+      stack(
+        head("Updater"),
+        problem(data.problem, () => readAgain()),
       ),
     );
     return;
   }
-  root.replaceChildren(...pack(sections()));
-}
-
-function sections() {
-  const parts = [heading("Updater")];
-
-  // An earlier install that did not finish comes first: the first thing
-  // offered is to finish it.
-  if (data.interrupted) {
-    parts.push(
-      panel(
-        "An earlier update did not finish",
-        { tone: "wrong" },
-        say(
-          `Release ${data.interrupted.version} was being installed when it stopped. Until it is finished, ` +
-            "some files of this system are new and some are old.",
-        ),
-        el(
-          "div",
-          { class: "row" },
-          button("Finish the update", { main: true, onPress: () => askApply(data.interrupted.version, true) }),
-        ),
-      ),
-    );
-  }
+  const { state, installed } = releaseState(data.known);
+  current = state;
+  interruptedSlot = el("div", { style: "display:contents" });
+  root.replaceChildren(head("Updater"), interruptedSlot);
 
   if (data.restartFor) {
-    parts.push(
+    root.append(
       panel(
         `Restart to use release ${data.restartFor}`,
         { tone: "open" },
@@ -125,19 +59,27 @@ function sections() {
     );
   }
 
-  parts.push(el("h2", {}, "Installed release"));
-  parts.push(say(installedText(data.known) || "The release this system runs could not be read."));
-
-  parts.push(el("h2", {}, "Updates"));
-  parts.push(
+  const running = installed
+    ? installedWords(installed.os, installed.version)
+    : state.installedVersion
+      ? installedWords(state.os, state.installedVersion)
+      : "";
+  root.append(
+    el("h2", {}, "Installed release"),
+    say(running ? `This system runs ${running}.` : "The release this system runs could not be read."),
+    el("h2", {}, "Updates"),
     releaseCard(data.known, {
       go: "Install %1",
       onGo: (version) => askApply(version, false),
+      onCheck: (next) => {
+        current = next;
+        drawInterrupted();
+      },
     }),
   );
 
   if (!data.installedBefore) {
-    parts.push(
+    root.append(
       panel(
         "This system has one root",
         { tone: "plain" },
@@ -145,14 +87,34 @@ function sections() {
       ),
     );
   }
-  return parts;
+}
+
+// An earlier install that did not finish comes first: the first thing
+// offered is to finish it. It follows the card's state, as the app's page does.
+function drawInterrupted() {
+  if (!interruptedSlot) return;
+  if (!current || !current.interrupted) {
+    interruptedSlot.replaceChildren();
+    return;
+  }
+  const version = current.interrupted.version;
+  interruptedSlot.replaceChildren(
+    panel(
+      "An earlier update did not finish",
+      { tone: "wrong" },
+      say(
+        `Release ${version} was being installed when it stopped. Until it is finished, ` +
+          "some files of this system are new and some are old.",
+      ),
+      el("div", { class: "row" }, button("Finish the update", { main: true, onPress: () => askApply(version, true) })),
+    ),
+  );
 }
 
 // ---------------------------------------------------------------- the changes
 
-function askApply(version, finishing) {
-  const available = (data.known && data.known.check && data.known.check.available) || {};
-  const download = Number(available.download_bytes || 0);
+async function askApply(version, finishing) {
+  const download = current && current.version === version ? current.downloadBytes : 0;
   const first = finishing
     ? `The install of release ${version} stopped part of the way. It carries on from where it stopped.`
     : download > 0
@@ -166,7 +128,7 @@ function askApply(version, finishing) {
         "The release is installed into this system's one root. Programs that are running keep their old files " +
           "until they are restarted, so you are asked to restart at the end.",
         "This system has one root, so there is no second root to fall back to. The previous kernel stays as a second boot entry.",
-        ADMIN,
+        await adminLine(),
       ],
       command: "recupdate apply --json",
       go: finishing ? "Finish the update" : `Install ${version}`,
@@ -186,24 +148,10 @@ async function apply() {
 }
 
 async function askRestartQuestion() {
-  const question = await askRestart({ singleRoot: true }, { onGo: () => restart(), onCancel: () => show() });
-  replacePage(question);
-}
-
-async function restart() {
-  forget(RESTART_FOR);
-  try {
-    await change("system.restart");
-  } catch (error) {
-    replacePage(problem(error, () => show()));
-    return;
-  }
   replacePage(
-    panel(
-      "Restarting",
-      { tone: "plain" },
-      say("The computer restarts now."),
-      say("This page waits for the server and asks you to sign in again when it answers."),
+    await askRestart(
+      { singleRoot: true },
+      { onGo: () => restartNow(replacePage, () => show()), onCancel: () => show() },
     ),
   );
 }
@@ -214,44 +162,47 @@ export const page = {
   path: "/updater",
 
   async read() {
-    const into = {
-      known: null,
-      problem: null,
-      interrupted: null,
-      restartFor: stored(RESTART_FOR),
-      installedBefore: stored(INSTALLED) === "1",
-    };
+    // A system with two roots is updated through the two roots.
+    const who = await quiet(hello());
+    if (who && Number(who.roots) === 2) {
+      go("/roots");
+      return { gone: true };
+    }
+    const into = { known: null, problem: null, restartFor: "", installedBefore: false };
     try {
       into.known = await ask("release.known");
     } catch (error) {
-      const text = (error && (error.text || error.message)) || "recweb could not read the release of this system.";
-      into.problem = {
-        kind: (error && error.kind) || "failed",
-        text,
-        message: text,
-        command: error && error.command,
-        code: error && error.code,
-      };
+      into.problem = error;
     }
-    const check = into.known && into.known.check;
-    if (check && check.interrupted && typeof check.interrupted === "object") {
-      into.interrupted = { version: check.interrupted.version || "", serial: Number(check.interrupted.serial || 0) };
-    }
-    const installed = (into.known && into.known.installed) || {};
-    // The notice is not about the release this system runs now.
-    if (into.restartFor && installed.version === into.restartFor) {
-      into.restartFor = "";
-      forget(RESTART_FOR);
+
+    // What an install left behind is read from its run: finished well, and
+    // the computer has not been restarted since.
+    const about = await quiet(ask("system.about"));
+    const bootedAt = about && about.uptime_secs > 0 ? Date.now() / 1000 - about.uptime_secs : 0;
+    const listed = await quiet(runs());
+    const applied = (Array.isArray(listed) ? listed : []).filter((one) => one.op === "release.apply");
+    into.installedBefore = applied.some((one) => one.end && Number(one.end.code) === 0);
+    const newest = applied[0];
+    if (newest && newest.end && Number(newest.end.code) === 0 && (!bootedAt || newest.end.ended >= bootedAt)) {
+      const seen = await whatRunSaid(newest.id);
+      const done = seen.events.filter((event) => event.event === "done").pop();
+      if (done && done.restart_needed !== false && !done.up_to_date && done.version) into.restartFor = done.version;
     }
     return into;
   },
 
   draw(next) {
     data = next || {};
-    root = body();
+    root = stack();
+    if (data.gone) {
+      root.append(el("p", { class: "dim" }, "Taking you to the two roots…"));
+      return root;
+    }
     show();
     return root;
   },
 
-  leave() {},
+  leave() {
+    interruptedSlot = null;
+  },
 };

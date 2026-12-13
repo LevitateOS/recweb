@@ -3,76 +3,48 @@
 
 import { ask, change } from "../api.js";
 import { el } from "../kit/dom.js";
-import { panel, button, copyForAgent } from "../kit/panel.js";
+import { panel, button, copyForAgent, say, stack } from "../kit/panel.js";
 import { table } from "../kit/table.js";
 import { before } from "../kit/before.js";
-import { go, setBadge, flash } from "../kit/frame.js";
-import { bytes, list } from "../kit/words.js";
+import { startRun } from "../kit/run.js";
+import { adminLine } from "../kit/release.js";
+import { adminIsOn, go, setBadge, flash } from "../kit/frame.js";
+import {
+  bytes,
+  counted,
+  day,
+  installedOn,
+  list,
+  marksOf,
+  mePackages,
+  placesOf,
+  programPath,
+  qualified,
+  quiet,
+  readPlaces,
+  refusalText,
+  removalWords,
+  removeCommand,
+  titleOf,
+  updateAsksMore,
+} from "../kit/words.js";
 
-const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-function stack(...children) {
-  return el("div", { style: "display:flex;flex-direction:column;gap:14px;min-width:0" }, ...children);
-}
-
-async function soft(op, args, fallback = null) {
-  try {
-    return await ask(op, args);
-  } catch (error) {
-    return fallback;
-  }
-}
-
-const refusalText = (error) => String((error && error.text) || error || "").trim().replace(/^Error:\s*/, "");
-
-// A newer recipe asks for more: exactly what Recipe called "added" or
-// "raised". recweb does not classify anything Recipe did not.
-function changeAsksMore(change) {
-  if (!change) return false;
-  const kind = String(change.kind || "");
-  return kind === "added" || kind === "raised";
-}
-
-function updateAsksMore(update) {
-  return Array.isArray(update.changes) && update.changes.some(changeAsksMore);
-}
-
-function dateOnly(seconds) {
-  if (!seconds) return "";
-  return new Date(seconds * 1000).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-const shown = (recipe) => (recipe && recipe.about && recipe.about.title) || (recipe && recipe.name) || "";
-
-// The upstream answer of the last "Check for updates": kept across reads, as
-// in the Recipe app.
+// What this person did on the page, kept while it is drawn again: the upstream
+// answer of the last "Check for updates", the row that was chosen, a question
+// that is open.
 let upstream = null;
 let upstreamChecked = false;
+let selection = null;
+let asking = null;
 
 export const page = {
   path: "/installed",
 
-  async read() {
-    const listAnswer = await ask("recipe.list", {});
-    const [me, everyone, updatesMe, about] = await Promise.all([
-      ask("recipe.installed", { place: "me" }),
-      ask("recipe.installed", { place: "everyone" }),
-      soft("recipe.updates", { place: "me" }),
-      soft("system.about", {}),
-    ]);
-    // Recipe's own words when it cannot say what can be updated for everyone.
-    let updatesEveryone = null;
-    let updatesProblem = "";
-    try {
-      updatesEveryone = await ask("recipe.updates", { place: "everyone" });
-    } catch (error) {
-      updatesProblem = refusalText(error);
-    }
-    return { list: listAnswer, me, everyone, updatesMe, updatesEveryone, updatesProblem, about };
+  async read(params) {
+    const options = { auto: params.auto };
+    const list = await ask("recipe.list", {}, options);
+    const [places, about] = await Promise.all([readPlaces(options), quiet(ask("system.about", {}, options))]);
+    return { list, ...places, about };
   },
 
   draw(data) {
@@ -80,47 +52,18 @@ export const page = {
     for (const recipe of data.list.recipes || []) {
       if (!recipes.has(recipe.name)) recipes.set(recipe.name, recipe);
     }
-    const sources = data.list.sources || [];
+    const places = placesOf(data.everyone);
+    const manyRoots = places.many;
+    const { otherWords, runningWords, otherName } = places;
+    const bootedPackages = places.booted;
+    const otherPackages = places.other;
+    const mine = mePackages(data.me);
 
-    // The system's own software: two roots (`booted`, `other`) or one (`packages`).
-    const manyRoots = Boolean(data.everyone && data.everyone.booted);
-    const bootedRoot = manyRoots ? String(data.everyone.booted.root || "") : "";
-    const otherRoot = manyRoots ? String((data.everyone.other && data.everyone.other.root) || "") : "";
-    const runningWords = bootedRoot ? `the running root (${bootedRoot})` : "the running root";
-    const otherWords = otherRoot ? `the other root (${otherRoot})` : "the other root";
-    const rootName = otherRoot || "B";
-
-    const isReserved = (name) => name === "system-effects" || name === "previous-kernel";
-    const bootedPackages = manyRoots
-      ? (data.everyone.booted.packages || []).filter((item) => !isReserved(item.name))
-      : (data.everyone.packages || []).filter((item) => !isReserved(item.name));
-    const otherPackages = manyRoots
-      ? (data.everyone.other && data.everyone.other.packages || []).filter((item) => !isReserved(item.name))
-      : [];
-    const notDone = (data.everyone && data.everyone.not_done) || [];
-
-    const mePackages = (data.me.packages || []).filter((item) => !isReserved(item.name));
-    // The person's updates: `recipe updates` names some, and each installed
-    // item carries its own "Update" mark. The app adds the mark, then merges
-    // the answer; the answer's `changes` say what the update newly asks for.
-    const answerUpdates = data.updatesMe && Array.isArray(data.updatesMe.updates) ? data.updatesMe.updates : [];
-    const meUpdates = answerUpdates.map((update) => ({ ...update }));
-    for (const item of mePackages) {
-      const mark = item.update;
-      if (!mark || !mark.to) continue;
-      if (meUpdates.some((update) => update.name === item.name)) continue;
-      meUpdates.push({ name: item.name, from: item.version, to: mark.to, reason: mark.reason });
-    }
-    // For everyone it needs brief 7's answer; when Recipe does not support it,
-    // the page says so and shows the rest. As the Recipe app does, a mark is
-    // kept only for software the booted root lists, and it sits on that row:
-    // the `--system update` writes into the other root, but the running root's
-    // list is what the person sees and updates.
-    const bootedNames = new Set(bootedPackages.filter((item) => !item.release).map((item) => item.name));
-    const systemUpdates = data.updatesEveryone && Array.isArray(data.updatesEveryone.updates)
-      ? data.updatesEveryone.updates.filter((update) => bootedNames.has(update.name))
-      : null;
-    const updatesProblem = data.updatesProblem || "";
+    // What can be updated, as Recipe says it. For everyone it may be unknown:
+    // then there is nothing for everyone in Update all, and the page says why.
+    const marks = marksOf(data);
+    const meUpdates = marks.me;
+    const systemUpdates = marks.everyone;
 
     // The group whose rows carry the system marks: the running root on A/B,
     // the only root on a computer with one.
@@ -135,34 +78,26 @@ export const page = {
     };
 
     const upstreamOf = (name) => (upstream || []).find((item) => item.name === name) || null;
+    const nameOf = (name) => titleOf(recipes.get(name)) || name;
+
+    const dayOf = (item) => {
+      const at = installedOn(item, data);
+      return at ? day(at, true) : "";
+    };
 
     const baseWords = (item) => {
       const name = data.about && data.about.os && data.about.os.name;
       return `${name || "This system"} ${item.version}, the base system`;
     };
 
-    const groupOf = (place) => {
-      if (place === "me") return mePackages;
-      if (place === "other") return otherPackages;
-      return bootedPackages;
-    };
-
-    // What else in the root the change goes into needs this one.
-    const neededBy = (name, place) => {
-      const items = groupOf(place === "me" ? (manyRoots ? "me" : "computer") : place);
-      return items
+    // What else in the root the change goes into needs this one. A system
+    // change goes to the other root on a computer with two (as the app asks
+    // `systemTarget`), so that is the root to look in, whichever row is open.
+    const neededBy = (name) =>
+      places.target
         .filter((item) => item.name !== name && !item.release && Array.isArray(item.dependencies) && item.dependencies.includes(name))
-        .map((item) => shown(recipes.get(item.name)) || item.name)
+        .map((item) => nameOf(item.name))
         .sort();
-    };
-
-    const lastDesktopWords = (item, place) => {
-      if (!item.sessions) return "";
-      const items = groupOf(place);
-      if (items.some((other) => other.name !== item.name && other.sessions > 0)) return "";
-      const where = manyRoots ? `the other root (${otherRoot})` : "this computer";
-      return `This is the last desktop in ${where}. After it is removed the computer starts to a text login. A desktop can be installed again with Recipe from there: recipe --system install ${item.name}, with the name of the desktop.`;
-    };
 
     const updateCell = (update) => {
       if (!update) return "";
@@ -174,19 +109,16 @@ export const page = {
       return found && found.newer ? `upstream has ${found.latest}` : "";
     };
 
-    const commandOf = (name, place, onlyProgram) => {
-      const qualified = recipes.has(name) && recipes.get(name).source ? `${recipes.get(name).source}:${name}` : name;
-      return `${place === "me" ? "recipe" : "sudo recipe --system"} remove ${qualified} --machine-events${onlyProgram ? " --keep" : ""} --stop-on-stdin-close`;
-    };
-
     // The upstream ask: every installed program that has a recipe, once.
     const checkUpstream = async () => {
       const names = [];
-      for (const item of data.me.packages || []) if (!isReserved(item.name)) names.push(item.name);
-      for (const item of bootedPackages) if (!item.release) names.push(item.name);
-      for (const item of otherPackages) if (!item.release && !names.includes(item.name)) names.push(item.name);
+      for (const item of mine) names.push(qualified(data.list, item.name));
+      for (const item of [...bootedPackages, ...otherPackages]) {
+        const name = qualified(data.list, item.name);
+        if (!item.release && !names.includes(name)) names.push(name);
+      }
       try {
-        const answer = await ask("recipe.upstream", { names });
+        const answer = await ask("recipe.upstream", { names }, { auto: false });
         upstream = (answer && answer.upstream) || [];
         upstreamChecked = true;
         show();
@@ -195,87 +127,67 @@ export const page = {
       }
     };
 
-    // Update all: one run for everyone first, then one for the person. A newer
-    // recipe that asks for more is left out, by name, to be read on its page.
+    // Update all: one run for everyone first, then one for the person, at the
+    // same time (a run outlives this page, so the second need not wait). A
+    // newer recipe that asks for more is left out, by name, to be read on its
+    // page; one whose changes Recipe does not know is included, and named.
+    const forEveryone = [];
+    const forMe = [];
+    const leftOut = [];
+    const cannotRun = [];
+    const sort = (update, place) => {
+      const recipe = recipes.get(update.name);
+      if (recipe && recipe.runs_here === false) cannotRun.push(update);
+      else if (Array.isArray(update.changes) && updateAsksMore(update)) leftOut.push(update);
+      else (place === "me" ? forMe : forEveryone).push(update);
+    };
+    for (const update of meUpdates) sort(update, "me");
+    for (const update of systemUpdates || []) sort(update, "everyone");
+
+    // What Recipe cannot say about an update, each with its own reason: the
+    // names `unknown_changes` gives (one may be no update at all), and a
+    // program of the person's whose record of what it asked for is missing.
+    const unknown = (data.updatesEveryone && data.updatesEveryone.unknown_changes) || [];
+    const included = (name) => [...forMe, ...forEveryone].some((update) => update.name === name);
+    const noRecord = "Recipe has no record of what the installed recipe asked for.";
+    const unknownLines = [
+      ...unknown.map((one) => ({ name: one.name, reason: one.reason })),
+      ...[...forMe, ...forEveryone]
+        .filter((update) => update.changes_known === false && !unknown.some((one) => one.name === update.name))
+        .map((update) => ({ name: update.name, reason: noRecord })),
+    ];
+
+    // Problems Recipe names beside the updates, and a system change that is
+    // running or was cut off.
+    const problems = [data.updatesMe, data.updatesEveryone]
+      .flatMap((answer) => (answer && answer.problems) || [])
+      .filter((one, index, all) => all.findIndex((other) => other.name === one.name && other.problem === one.problem) === index);
+    const systemChange = (data.everyone && data.everyone.system_change) || (data.updatesEveryone && data.updatesEveryone.system_change) || null;
+
     const updateAll = async () => {
-      const takenMe = [];
-      const takenEveryone = [];
-      const waiting = [];
-      const unknown = [];
-      for (const update of meUpdates) {
-        // Recipe did not say what it newly asks for: the app includes it anyway.
-        if (!Array.isArray(update.changes)) {
-          unknown.push(update);
-          takenMe.push(update);
-        } else if (updateAsksMore(update)) waiting.push(update);
-        else takenMe.push(update);
-      }
-      for (const update of systemUpdates || []) {
-        if (!Array.isArray(update.changes)) {
-          unknown.push(update);
-          takenEveryone.push(update);
-        } else if (updateAsksMore(update)) waiting.push(update);
-        else takenEveryone.push(update);
-      }
       const ids = [];
-      let problem = "";
       try {
-        if (takenEveryone.length) {
-          const answer = await change("recipe.update", {
-            place: "everyone",
-            names: takenEveryone.map((update) => update.name),
-          });
-          if (answer && answer.run) ids.push(answer.run);
-        }
-        if (takenMe.length) {
-          const answer = await change("recipe.update", {
-            place: "me",
-            names: takenMe.map((update) => update.name),
-          });
+        for (const [place, updates] of [["everyone", forEveryone], ["me", forMe]]) {
+          if (!updates.length) continue;
+          const answer = await change("recipe.update", { place, names: updates.map((update) => qualified(data.list, update.name)) });
           if (answer && answer.run) ids.push(answer.run);
         }
       } catch (error) {
-        problem = refusalText(error);
+        flash(refusalText(error));
       }
-      if (ids.length) {
-        if (problem) flash(problem);
-        go(`/run/${ids.join(",")}`);
-      } else if (problem) {
-        flash(problem);
-      }
+      if (ids.length) go(`/run/${ids.join(",")}`);
     };
-
-    // The question before a removal, on this page, as the Remove screen.
-    let asking = null;
-    let selection = null;
 
     // One element holds the page; drawing it again keeps press handlers working.
-    const host = el("div", { style: "display:flex;flex-direction:column;gap:14px;min-width:0" });
+    const host = stack();
+    // The page is drawn again for each choice; the focus stays on the control that was pressed.
     const show = () => {
+      const had = host.contains(document.activeElement) ? document.activeElement : null;
+      const label = had ? had.textContent : "";
       host.replaceChildren(content());
-    };
-
-    const removeWords = (item, place) => {
-      const recipe = recipes.get(item.name);
-      const parts = [];
-      if (place === "me") {
-        const menu = (recipe && recipe.about && recipe.about.adds && recipe.about.adds.menu) || [];
-        parts.push(menu.length
-          ? `${shown(recipe)} leaves the applications menu and is no longer installed.`
-          : "It is no longer installed.");
-      } else if (manyRoots) {
-        parts.push(place === "other"
-          ? `It is taken out of ${otherWords}, which is the only root that holds it.`
-          : `It is taken out of ${otherWords}. ${runningWords.charAt(0).toUpperCase() + runningWords.slice(1)} keeps it until root ${rootName} is started.`);
-      } else {
-        parts.push("It is taken out of this computer's system, for everyone, at once. Programs that are already running may need a restart.");
-      }
-      parts.push("Whatever is left of its downloads and build is removed with it.");
-      const keeps = (recipe && recipe.about && recipe.about.keeps) || [];
-      parts.push(keeps.length
-        ? `What it wrote in your home folder stays: ${keeps.join(", ")}.`
-        : "What it wrote in your home folder stays.");
-      return parts.join(" ");
+      if (!had) return;
+      const again = host.querySelector("tr.sel th button") || [...host.querySelectorAll("button, a")].find((one) => one.textContent === label);
+      if (again) again.focus();
     };
 
     const content = () => {
@@ -284,19 +196,13 @@ export const page = {
       if (asking) {
         const { item, place } = asking;
         const placeArg = place === "me" ? "me" : "everyone";
-        const command = commandOf(item.name, place, false);
         root.append(before({
-          title: `Remove ${shown(recipes.get(item.name)) || item.name} ${item.version}?`,
-          lead: "Nothing has started. This is what will happen if you go on.",
-          happens: [removeWords(item, place), lastDesktopWords(item, place)].filter(Boolean).join(" "),
-          command,
-          go: `Remove ${shown(recipes.get(item.name)) || item.name}`,
+          title: `Remove ${nameOf(item.name)} ${item.version}?`,
+          happens: [...removalWords(item.name, recipes.get(item.name), place, places), asking.admin],
+          command: removeCommand(item.name, place),
+          go: `Remove ${nameOf(item.name)}`,
           onGo: async () => {
-            try {
-              const answer = await change("recipe.remove", { place: placeArg, name: item.name });
-              if (answer && answer.run) go(`/run/${answer.run}`);
-            } catch (error) {
-              flash(refusalText(error));
+            if (!(await startRun("recipe.remove", { place: placeArg, name: item.name }))) {
               asking = null;
               show();
             }
@@ -310,33 +216,28 @@ export const page = {
       }
 
       // The top: what is installed, and what can be done with it as a whole.
-      const meCount = mePackages.filter((item) => !item.release).length;
+      const meCount = mine.filter((item) => !item.release).length;
       const bootedCount = bootedPackages.filter((item) => !item.release).length;
+      const bootedNames = new Set(bootedPackages.map((item) => item.name));
       const otherCount = otherPackages.filter((item) => !item.release).length;
-      const meSize = mePackages.reduce((sum, item) => sum + (Number(item.size_bytes) || 0), 0);
+      const otherOnly = otherPackages.filter((item) => !item.release && !bootedNames.has(item.name)).length;
+      const meSize = mine.reduce((sum, item) => sum + (Number(item.size_bytes) || 0), 0);
 
-      const meUpdateCount = meUpdates.length;
-      const systemUpdateCount = (systemUpdates || []).length;
-      const updateCount = meUpdateCount + systemUpdateCount;
+      const updateCount = meUpdates.length + (systemUpdates || []).length;
       setBadge("/installed", updateCount);
-      // What Update all would really start: everything except an update whose
-      // newer recipe asks for more. Unknown changes are runnable.
-      const allUpdates = [...meUpdates, ...(systemUpdates || [])];
-      const runnableUpdates = allUpdates.filter((update) => !Array.isArray(update.changes) || !updateAsksMore(update));
 
       let summary;
       if (!meCount && !bootedCount && !otherCount) {
         summary = "Nothing is installed from recipes yet.";
-      } else if (!manyRoots) {
-        summary = `${counted(meCount + bootedCount, "program", "programs")}: ${meCount} for me, ${bootedCount} for everyone.`;
       } else {
         summary = `${counted(meCount + bootedCount, "program", "programs")}: ${meCount} for me, ${bootedCount} for everyone.`;
-        if (otherCount) summary += ` ${otherCount} more only in ${otherWords}.`;
+        if (manyRoots && otherOnly) summary += ` ${otherOnly} more only in ${otherWords}.`;
       }
 
-      const heading = el("div", {},
-        el("h1", {}, "Installed"),
-        el("p", { class: "dim" }, summary));
+      const heading = el("div", {}, el("h1", {}, "Installed"), el("p", { class: "dim" }, summary));
+      if (data.everyoneProblem) {
+        heading.append(el("p", { class: "dim" }, `This computer's own software could not be read: ${data.everyoneProblem}`));
+      }
       if (updateCount) {
         heading.append(el("p", { class: "dim" },
           `${counted(updateCount, "program", "programs")} can be updated now: the recipes name a newer version.`));
@@ -347,65 +248,79 @@ export const page = {
           ? `Upstream has a newer version than the recipe installs for ${counted(newer, "program", "programs")}. Nothing to press for those: the recipe has to be updated first.`
           : "Upstream has nothing newer than the recipes install."));
       }
-      if (updatesProblem) {
-        heading.append(el("p", { class: "dim" },
-          `Recipe cannot yet say which programs for everyone can be updated: ${updatesProblem}`));
-      }
 
+      // Beside the button: what Update all leaves out, what Recipe does not
+      // know, and what could not be read.
+      const side = el("div", { class: "stack" });
       const actions = el("div", { class: "row" },
-        button("Check for updates", { off: !(data.me.packages || []).length && !bootedPackages.length && !otherPackages.length, onPress: checkUpstream }),
-        button("Update all", { main: true, off: !runnableUpdates.length, onPress: updateAll }));
-
-      root.append(el("div", { class: "hd" }, heading, actions));
-
-      // What Update all takes, what it leaves out, and what Recipe does not know.
-      const waiting = [];
-      const unknown = [];
-      for (const update of [...meUpdates, ...(systemUpdates || [])]) {
-        if (!Array.isArray(update.changes)) unknown.push(update);
-        else if (updateAsksMore(update)) waiting.push(update);
+        button("Check for updates", { off: !mine.length && !bootedPackages.length && !otherPackages.length, onPress: checkUpstream }));
+      if (forEveryone.length || forMe.length) {
+        actions.append(button("Update all", { main: true, onPress: updateAll }));
       }
-      if (updateCount) {
-        const taken = [...meUpdates, ...(systemUpdates || [])]
-          .filter((update) => !waiting.includes(update))
-          .map((update) => shown(recipes.get(update.name)) || update.name);
-        const sentence = el("p", { class: "dim" });
-        if (taken.length) sentence.append(`Update all takes ${list(taken)}. `);
-        if (waiting.length) {
-          sentence.append(waiting.length === 1
-            ? `${shown(recipes.get(waiting[0].name)) || waiting[0].name} waits: its newer recipe asks for more. `
-            : `${list(waiting.map((update) => shown(recipes.get(update.name)) || update.name))} wait: their newer recipes ask for more. `);
-          waiting.forEach((update, index) => {
-            if (index) sentence.append(" · ");
-            sentence.append(el("a", { class: "l", href: `#/program/${update.name}` },
-              `See what ${shown(recipes.get(update.name)) || update.name} asks`));
-          });
-        }
-        root.append(sentence);
-        if (unknown.length) {
-          const names = list(unknown.map((update) => shown(recipes.get(update.name)) || update.name));
-          const one = unknown.length === 1;
-          root.append(el("p", { class: "dim" },
-            `Recipe does not know what ${one ? "change" : "changes"} ${names} ${one ? "asks" : "ask"} for, so Update all includes ` +
-              `${one ? "it as it is" : "them as they are"}.`));
-        }
+      if (leftOut.length) {
+        const takes = [...forEveryone, ...forMe].map((update) => nameOf(update.name));
+        const waiting = list(leftOut.map((update) => nameOf(update.name)));
+        const note = el("p", { class: "dim" },
+          `${takes.length ? `Update all takes ${list(takes)}. ` : ""}${waiting} ${leftOut.length > 1 ? "wait: their newer recipes ask" : "waits: its newer recipe asks"} for more. `);
+        leftOut.forEach((update, index) => {
+          if (index) note.append(" · ");
+          note.append(el("a", { class: "l", href: `#${programPath(update.name)}` }, leftOut.length > 1 ? `See what ${nameOf(update.name)} asks` : "See what it asks"));
+        });
+        side.append(note);
+      }
+      if (cannotRun.length) {
+        side.append(say(
+          `Left out of Update all: ${list(cannotRun.map((update) => nameOf(update.name)))}. This system cannot run the newer recipe; each program's page says why.`,
+          "dim"));
+      }
+      for (const one of unknownLines) {
+        side.append(say(`${nameOf(one.name)}: ${one.reason}${included(one.name) ? " Update all includes it." : ""}`, "dim"));
+      }
+      if (data.updatesEveryoneProblem) {
+        const needsAdmin = !adminIsOn() && /Permission denied/.test(data.updatesEveryoneProblem);
+        const why = needsAdmin
+          ? "What can be updated for everyone can be read only with administrator access. Turn it on in the top bar to see it."
+          : `What can be updated for everyone could not be read: ${data.updatesEveryoneProblem}.`;
+        side.append(el("p", { class: "dim" }, `${why} No mark for the system's software is shown, and Update all leaves it out.`));
+      }
+
+      root.append(el("div", { class: "hd" }, heading, actions), side);
+
+      if (systemChange) {
+        root.append(panel(
+          systemChange.state === "unknown"
+            ? "A system change may be running"
+            : `A system change (${systemChange.operation}) ${systemChange.state === "running" ? "is running" : "was interrupted"}`,
+          { tone: "open" },
+          say(systemChange.message),
+          systemChange.state === "running" || systemChange.state === "unknown"
+            ? null
+            : say("recweb does not run recovery. Open Terminal and run: sudo recipe --system recover", "dim")));
+      }
+      if (problems.length) {
+        root.append(panel("Recipe could not compare some of what is installed", { tone: "open" },
+          ...problems.map((one) => say(
+            one.source
+              ? `The source ${one.name} has no list on this computer, so what it holds is not known: ${one.problem}`
+              : `${nameOf(one.name)}: ${one.problem}`)),
+          el("a", { class: "b", href: "#/sources" }, "Sources")));
       }
 
       // The groups: where the software is. Each says what its place means.
       const groups = [];
-      if (mePackages.length) {
+      if (mine.length) {
         groups.push({
           key: "me",
           place: "me",
           label: "For me",
           title: `For me · works at once, for you only · ${counted(meCount, "program", "programs")}${meSize ? `, ${bytes(meSize)}` : ""}`,
-          items: mePackages,
+          items: mine,
         });
       }
       if (bootedPackages.length) {
         groups.push({
-          key: manyRoots ? "booted" : "computer",
-          place: manyRoots ? "booted" : "computer",
+          key: systemMarkGroup,
+          place: systemMarkGroup,
           label: manyRoots ? `For everyone, in ${runningWords}` : "For everyone",
           title: manyRoots
             ? `For everyone · in ${runningWords}, active now · ${counted(bootedCount, "program", "programs")}`
@@ -418,7 +333,7 @@ export const page = {
           key: "other",
           place: "other",
           label: `In ${otherWords}`,
-          title: `In ${otherWords} · active when root ${rootName} is started · ${counted(otherCount, "program", "programs")}`,
+          title: `In ${otherWords} · active when root ${otherName} is started · ${counted(otherCount, "program", "programs")}`,
           items: otherPackages,
         });
       }
@@ -442,32 +357,41 @@ export const page = {
               { name: "Size", width: "7%", hidden: true },
             ];
         const rows = group.items.map((item) => {
-          const name = shown(recipes.get(item.name)) || item.name;
+          let name = nameOf(item.name);
           if (item.release) {
             return system
-              ? [baseWords(item), "", "", "", ""]
+              ? [baseWords(item), "", "", "", dayOf(item)]
               : [baseWords(item), "", "", "", "", ""];
+          }
+          // A library of a system group is a part that comes with the software
+          // that needs it, not software of its own.
+          const recipe = recipes.get(item.name);
+          if (system && recipe && recipe.about && recipe.about.kind === "library") {
+            const needed = neededBy(item.name);
+            if (needed.length) name = `${name} · comes with ${needed.join(", ")}`;
           }
           const mark = updateOf(group.place, item.name);
           return system
-            ? [name, item.version || "", updateCell(mark), upstreamCell(item.name), ""]
+            ? [name, item.version || "", updateCell(mark), upstreamCell(item.name), dayOf(item)]
             : [
                 name,
                 item.version || "",
                 updateCell(mark),
                 upstreamCell(item.name),
-                dateOnly(item.installed_on),
+                day(item.installed_on, true),
                 item.size_bytes ? bytes(item.size_bytes) : "",
               ];
         });
-        const chosen = selection && selection.group === group.key ? selection.index : -1;
+        const chosen = selection && selection.group === group.key
+          ? group.items.findIndex((item) => item.name === selection.name)
+          : -1;
         root.append(el("h2", {}, group.title));
         root.append(table(columns, rows, {
           label: group.label,
           chosen,
           onChoose: (index) => {
             if (!rows[index]) return;
-            selection = { group: group.key, index };
+            selection = { group: group.key, name: group.items[index].name };
             show();
           },
         }));
@@ -475,7 +399,7 @@ export const page = {
 
       // System changes that were wiped from the other root and could not be
       // written again: Recipe's error, and the facts for one's own agent.
-      for (const entry of notDone) {
+      for (const entry of places.notDone) {
         const issue = `Recipe could not write ${entry.package} into ${otherWords} again after it was wiped from there.`;
         const text = `The issue:\n${issue}\n\nThe facts:\n- Recipe's own message: ${entry.error}\n- ${entry.package} is gone from ${otherWords} because it was made a copy of ${runningWords}.\n- Recipe tries again by itself on the next system action.\n`;
         root.append(panel(`Not done yet: ${entry.package}`, { tone: "open" },
@@ -493,14 +417,14 @@ export const page = {
       // The row chosen in a table: one panel for it, sticky above the status line.
       if (selection) {
         const group = groups.find((each) => each.key === selection.group);
-        const item = group && group.items[selection.index];
+        const item = group && group.items.find((each) => each.name === selection.name);
         if (item) {
           const place = group.place;
           const placeArg = place === "me" ? "me" : "everyone";
           const recipe = recipes.get(item.name);
-          const name = shown(recipe) || item.name;
+          const name = nameOf(item.name);
           const mark = updateOf(place, item.name);
-          const blocked = place === "me" ? [] : neededBy(item.name, place);
+          const blocked = place === "me" || item.release ? [] : neededBy(item.name);
           const parts = [];
           let about;
           if (item.release) {
@@ -509,7 +433,7 @@ export const page = {
             about = recipe ? `${recipe.description || ""}` : "Its recipe is gone: no recipe for it is in the collection or the sources any more.";
             if (place === "me") about += " It is in your own store: only you have it.";
             else if (manyRoots && place === "booted") about += ` It is in ${runningWords}, for everyone, and active now.`;
-            else if (manyRoots) about += ` Only ${otherWords} holds it. It becomes active when root ${rootName} is started.`;
+            else if (manyRoots) about += ` Only ${otherWords} holds it. It becomes active when root ${otherName} is started.`;
             else about += " It is part of this computer's system, for everyone, and active now.";
             if (blocked.length) {
               about += ` Needed by: ${blocked.join(", ")}. It cannot be removed while ${blocked.length === 1 ? "it is" : "they are"} installed: remove ${blocked.length === 1 ? "it" : "them"} first.`;
@@ -521,7 +445,7 @@ export const page = {
               : `the recipe installs ${mark.to}`;
             let words;
             if (place === "booted") {
-              words = `Update: ${what}. The change is written into ${otherWords}, not into ${runningWords}, and is active when root ${rootName} is started.`;
+              words = `Update: ${what}. The change is written into ${otherWords}, not into ${runningWords}, and is active when root ${otherName} is started.`;
             } else if (place === "computer") {
               words = `Update: ${what}. The change is written into this computer's system and is active at once.`;
             } else {
@@ -531,15 +455,15 @@ export const page = {
           }
           const actionsRow = el("div", { class: "row" });
           if (!item.release) {
-            actionsRow.append(el("a", { class: "b", href: `#/program/${item.name}` }, "Its page"));
+            actionsRow.append(el("a", { class: "b", href: `#${programPath(item.name)}` }, "Its page"));
           }
           if (item.release) {
             actionsRow.append(button("Check for updates", { main: true, onPress: () => go(manyRoots ? "/roots" : "/updater") }));
           }
           if (!item.release && !blocked.length) {
             actionsRow.append(button("Remove…", {
-              onPress: () => {
-                asking = { item, place };
+              onPress: async () => {
+                asking = { item, place, admin: place === "me" ? "" : await adminLine() };
                 show();
               },
             }));
@@ -548,14 +472,13 @@ export const page = {
             actionsRow.append(button("Update", {
               main: true,
               onPress: async () => {
-                const update = updateOf(place, item.name);
-                if (updateAsksMore(update)) {
+                if (updateAsksMore(mark)) {
                   flash(`${name} may use more than before. Read what changes, then press Update.`);
-                  go(`/program/${item.name}`);
+                  go(programPath(item.name));
                   return;
                 }
                 try {
-                  const answer = await change("recipe.update", { place: placeArg, names: [item.name] });
+                  const answer = await change("recipe.update", { place: placeArg, names: [qualified(data.list, item.name)] });
                   if (answer && answer.run) go(`/run/${answer.run}`);
                 } catch (error) {
                   flash(refusalText(error));
@@ -578,5 +501,20 @@ export const page = {
     return host;
   },
 
-  leave() {},
+  // A question that is open is not taken away by a read of the page's own.
+  holds() {
+    return asking !== null;
+  },
+
+  leave() {
+    asking = null;
+  },
+
+  // Nothing of one person is left for the next.
+  forget() {
+    upstream = null;
+    upstreamChecked = false;
+    selection = null;
+    asking = null;
+  },
 };

@@ -2,12 +2,17 @@
 //! order `gui/recipe/src/client.cpp` gives the arguments.
 
 use super::{
-    failed, Call, Keep, Prepared, Programs, Read, Single, READ_LIMIT, UPSTREAM_LIMIT,
+    failed, Call, Keep, Prepared, Programs, Read, Schema, Single, READ_LIMIT, UPSTREAM_LIMIT,
 };
 use crate::wire::{EventSink, Failure, RunTask};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
+
+/// Recipe's JSON carries `schema_version` 1 (`catalog::SCHEMA_VERSION`), in
+/// `list`, `installed`, `updates` (both places), `state`, `storage` and `history`
+/// (both places).
+const JSON_SCHEMA: Schema = Schema::Version(1);
 
 pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failure> {
     let everyone = call.place().everyone();
@@ -17,19 +22,19 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
         "recipe.list" => read(
             &programs.recipe,
             words(&["list", "--json", "--package-root", store(programs).as_str()]),
-            Single::Json,
+            Single::Json(JSON_SCHEMA),
             READ_LIMIT,
         ),
         "recipe.installed" => read(
             &programs.recipe,
             system(everyone, &["installed", "--json"]),
-            Single::Json,
+            Single::Json(JSON_SCHEMA),
             READ_LIMIT,
         ),
         "recipe.updates" => read(
             &programs.recipe,
             system(everyone, &["updates", "--json"]),
-            Single::Json,
+            Single::Json(JSON_SCHEMA),
             READ_LIMIT,
         ),
         "recipe.upstream" => {
@@ -39,24 +44,24 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
                 "--json".to_string(),
             ];
             arguments.extend(call.texts("names").iter().map(|name| name.to_string()));
-            read(&programs.recipe, arguments, Single::Json, UPSTREAM_LIMIT)
+            read(&programs.recipe, arguments, Single::Json(JSON_SCHEMA), UPSTREAM_LIMIT)
         }
         "recipe.state" => read(
             &programs.recipe,
             words(&["state", name, "--json"]),
-            Single::Json,
+            Single::Json(JSON_SCHEMA),
             READ_LIMIT,
         ),
         "recipe.storage" => read(
             &programs.recipe,
             words(&["storage", "--json"]),
-            Single::Json,
+            Single::Json(JSON_SCHEMA),
             READ_LIMIT,
         ),
         "recipe.history" => read(
             &programs.recipe,
             system(everyone, &["history", "--json"]),
-            Single::Json,
+            Single::Json(JSON_SCHEMA),
             READ_LIMIT,
         ),
         // `recipe info` says which file the recipe is; the answer is that file.
@@ -146,7 +151,7 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
             let mut arguments = vec!["cleanup".to_string()];
             let title = if name.is_empty() {
                 arguments.push("--machine-events".to_string());
-                "Cleaning up everything not installed".to_string()
+                format!("Deleting the {part} of everything that is not installed")
             } else {
                 arguments.push(name.to_string());
                 arguments.push("--machine-events".to_string());
@@ -214,7 +219,13 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
             run(
                 call,
                 programs,
-                words(&["source", "remove", source, store(programs).as_str()]),
+                words(&[
+                    "source",
+                    "remove",
+                    source,
+                    "--package-root",
+                    store(programs).as_str(),
+                ]),
                 format!("Removing the source {source}"),
                 EventSink::Stderr,
                 false,
@@ -301,12 +312,15 @@ pub(crate) fn file_behind_info(argv: &[String], stdout: &str) -> Result<Value, F
     let Some(path) = path else {
         return Err(failed("`recipe info` did not say which file it is.").with_command(argv));
     };
-    let contents = std::fs::read_to_string(path).map_err(|error| {
+    // Only a regular file, at most 1 MiB, opened without blocking; a symbolic
+    // link is fine when it leads to one.
+    let bytes = super::read_regular(Path::new(path)).map_err(|error| {
         failed(format!(
             "`recipe info` named {path}, which cannot be read: {error}"
         ))
         .with_command(argv)
     })?;
+    let contents = String::from_utf8_lossy(&bytes).into_owned();
     Ok(Value::String(contents))
 }
 

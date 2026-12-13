@@ -1,7 +1,7 @@
 //! The recab operations of PLAN.md 3.2: the command each one runs, in the
 //! order `gui/recab/src/client.cpp` gives the arguments.
 
-use super::{Call, Prepared, Programs, Read, Single, READ_LIMIT};
+use super::{Call, Prepared, Programs, Read, Schema, Single, READ_LIMIT};
 use crate::wire::{EventSink, Failure, RunTask};
 use std::path::Path;
 
@@ -11,7 +11,7 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
         "recab.status" => read(
             &programs.recab,
             words(&["status", "--json"]),
-            Single::JsonSchema(12),
+            Single::Json(Schema::Version(12)),
         ),
         "recab.copy" => {
             let mut arguments = vec!["copy".to_string()];
@@ -64,9 +64,9 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
                 arguments.push("--unchecked".to_string());
             }
             arguments.push("--json".to_string());
-            read(&programs.recab, arguments, Single::Json)
+            read(&programs.recab, arguments, Single::Json(Schema::Version(1)))
         }
-        "recab.keep" => read(&programs.recab, words(&["keep", "--json"]), Single::Json),
+        "recab.keep" => read(&programs.recab, words(&["keep", "--json"]), Single::Json(Schema::Version(1))),
         "recab.settings-reset" => {
             let path = call.text("path").unwrap_or_default();
             read(

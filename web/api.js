@@ -2,18 +2,22 @@
 //
 // The exports the pages use are the ones of PLAN.md 3.5: ask, change, follow,
 // stop, runs and openTerminal. The session calls (hello, signIn, signOut,
-// adminOn, adminOff) belong to the frame; automatic() and onNeedsAdmin() are
-// how the frame marks a read the page makes by itself and how a change meets
-// "administrator access is needed".
+// adminOn, adminOff) belong to the frame; automatic(), onNeedsAdmin(),
+// onOffline() and onSignedOut() are how the frame marks a read the page makes
+// by itself, how a change meets "administrator access is needed", and how it
+// hears that the server went away or the session ended.
 
 export class Refusal extends Error {
-  constructor(kind, text, command, code) {
+  constructor(kind, text, command, code, status) {
+    text = typeof text === "string" ? text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "") : text;
     super(text || kind || "That did not work");
     this.name = "Refusal";
     this.kind = kind;
     this.text = text;
     this.command = command;
     this.code = code;
+    // The HTTP status, when the server answered at all.
+    this.status = status;
   }
 }
 
@@ -21,6 +25,7 @@ export class Refusal extends Error {
 // (a check) still gets its Refusals.
 let adminQuestion = null;
 let goneNotice = null;
+let signedOutNotice = null;
 
 // The frame's password question. It resolves once administrator access is on
 // and rejects with Refusal("cancelled") when the person turns it down.
@@ -33,10 +38,18 @@ export function onOffline(notice) {
   goneNotice = notice;
 }
 
+// The frame's "your session ended": the server answered 401 to a request that
+// is not a sign-in.
+export function onSignedOut(notice) {
+  signedOutNotice = notice;
+}
+
 let auto = 0;
 
-// Run `work` with every request it makes marked as the page's own
-// (X-Recweb-Auto), so that it does not count as use of administrator access.
+// Run `work` with the reads it makes (ask, runs, hello) marked as the page's
+// own (X-Recweb-Auto), so that they do not count as use of administrator
+// access. A change or a stop is never marked, and ask(op, args, {auto}) says
+// it outright for one request.
 export async function automatic(work) {
   auto += 1;
   try {
@@ -95,10 +108,30 @@ function failureOf(value, status) {
     text,
     typeof error.command === "string" ? error.command : undefined,
     typeof error.code === "number" ? error.code : undefined,
+    status,
   );
 }
 
-async function request(method, path, body) {
+// A 401 anywhere but the sign-in and the password of administrator access
+// means the session is gone (the server was restarted, or it timed out).
+function endedSession(status, path) {
+  return status === 401 && path !== "/api/sign-in" && path !== "/api/admin";
+}
+
+function signedOut() {
+  if (signedOutNotice) signedOutNotice();
+  return new Refusal("signed-out", "Your session has ended. Sign in again.", undefined, undefined, 401);
+}
+
+// How many requests the person's own presses and reads have under way. A page
+// is not read again by itself while there is one.
+let inflight = 0;
+
+export function pending() {
+  return inflight;
+}
+
+async function request(method, path, body, marked = false) {
   const headers = { Accept: "application/json" };
   const init = {
     method,
@@ -110,21 +143,25 @@ async function request(method, path, body) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  if (auto > 0) headers["X-Recweb-Auto"] = "1";
+  if (marked) headers["X-Recweb-Auto"] = "1";
 
+  if (!marked) inflight += 1;
   let response;
-  try {
-    response = await fetch(path, init);
-  } catch {
-    if (goneNotice) goneNotice();
-    throw new Refusal("gone", "The server did not answer.");
-  }
-
   let text = "";
   try {
-    text = await response.text();
-  } catch {
-    text = "";
+    try {
+      response = await fetch(path, init);
+    } catch {
+      if (goneNotice) goneNotice();
+      throw new Refusal("gone", "The server did not answer.");
+    }
+    try {
+      text = await response.text();
+    } catch {
+      text = "";
+    }
+  } finally {
+    if (!marked) inflight -= 1;
   }
   let value = text;
   const type = response.headers.get("content-type") || "";
@@ -138,6 +175,7 @@ async function request(method, path, body) {
     value = null;
   }
 
+  if (endedSession(response.status, path)) throw signedOut();
   if (!response.ok) throw failureOf(value, response.status);
   if (value && typeof value === "object" && value.error) {
     throw failureOf(value, response.status);
@@ -158,9 +196,10 @@ async function withAdmin(work) {
 }
 
 // An operation that changes nothing: its answer, or a Refusal.
-export async function ask(op, args) {
+export async function ask(op, args, options) {
   const query = encodeURIComponent(JSON.stringify(args || {}));
-  return request("GET", `/api/op/${encodeURIComponent(op)}?args=${query}`);
+  const marked = options && options.auto !== undefined ? options.auto : auto > 0;
+  return request("GET", `/api/op/${encodeURIComponent(op)}?args=${query}`, undefined, marked);
 }
 
 // An operation that changes something: its answer, or {run: id}, or a Refusal.
@@ -170,7 +209,8 @@ export async function change(op, args) {
 
 // Follow a run from line `from`; onLine gets each line. Resolves with its end.
 // `signal` is optional: it ends the read when the page that asked goes away.
-export async function follow(id, from, onLine, signal) {
+// `onOpen` is optional: it is called when the server has answered.
+export async function follow(id, from, onLine, signal, onOpen) {
   const url = `/api/runs/${encodeURIComponent(id)}/follow?from=${encodeURIComponent(from || 0)}`;
   let response;
   try {
@@ -192,12 +232,14 @@ export async function follow(id, from, onLine, signal) {
     } catch {
       value = "";
     }
-    throw failureOf(value, response.status);
+    if (endedSession(response.status, url)) throw signedOut();
+    throw failureOf(parseJson(value) ?? value, response.status);
   }
   if (!response.body) {
     throw new Refusal("gone", "This browser cannot follow a run.");
   }
 
+  if (onOpen) onOpen();
   const reader = response.body.getReader();
   // An abort ends the read at once, even where the fetch signal does not
   // reach the body's reader by itself.
@@ -240,16 +282,10 @@ export async function follow(id, from, onLine, signal) {
         if (message) {
           const value = parseJson(message.data);
           if (message.name === "line") {
-            for (const line of linesOf(value === null ? message.data : value)) onLine(line);
+            if (value && typeof value === "object") onLine(value);
           } else if (message.name === "end") {
-            end = value || { ended: Math.floor(Date.now() / 1000) };
+            end = value && typeof value === "object" ? value : {};
             break;
-          } else if (message.name === "error") {
-            throw failureOf(value === null ? message.data : value, 500);
-          } else if (value && typeof value === "object") {
-            // No event name: a helper-shaped push, {lines: [...], end: {...}}.
-            for (const line of linesOf(value)) onLine(line);
-            if (value.end) end = value.end;
           }
         }
         cut = buffer.indexOf("\n\n");
@@ -298,17 +334,6 @@ function parseJson(text) {
   }
 }
 
-function linesOf(value) {
-  if (Array.isArray(value)) return value;
-  if (value && typeof value === "object") {
-    if (Array.isArray(value.lines)) return value.lines;
-    if (value.line && typeof value.line === "object") return [value.line];
-    if ("event" in value || "text" in value || "n" in value) return [value];
-  }
-  if (typeof value === "string" && value) return [{ text: value }];
-  return [];
-}
-
 // Ask a run to stop.
 export async function stop(id) {
   return withAdmin(() => request("POST", `/api/runs/${encodeURIComponent(id)}/stop`));
@@ -316,8 +341,7 @@ export async function stop(id) {
 
 // Every run this person may see, newest first.
 export async function runs() {
-  const answer = await request("GET", "/api/runs");
-  return Array.isArray(answer) ? answer : answer && Array.isArray(answer.runs) ? answer.runs : [];
+  return request("GET", "/api/runs", undefined, auto > 0);
 }
 
 // The terminal's WebSocket. Binary both ways is the terminal itself; text is
@@ -332,7 +356,7 @@ export function openTerminal() {
 // ---- The session, for the frame -------------------------------------------
 
 export async function hello() {
-  return request("GET", "/api/hello");
+  return request("GET", "/api/hello", undefined, auto > 0);
 }
 
 export async function signIn(user, password) {

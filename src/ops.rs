@@ -5,28 +5,33 @@
 //! names the command its app names, in the order its app gives the arguments,
 //! and recweb shows what it says.
 //!
-//! The helper asks three things: [`find`] for the row of a name, its `who` to
-//! know which helper runs it, and [`prepare`] for the command line and the way
-//! its answer is read:
+//! The helper asks two things: [`find`] for the row of a name, whose `who`
+//! says which helper runs it, and [`prepare`] for what carries it out:
 //!
 //! ```ignore
-//! let op = ops::find(name)?;                      // who runs it, and whether it changes something
 //! match ops::prepare(name, args, dev)? {
 //!     ops::Prepared::Run(task) => start it and answer `{"run": id}`,
-//!     ops::Prepared::Read(read) => read.read(&[]),
+//!     ops::Prepared::Read(read) => read.read(),
 //! }
 //! ```
 //!
-//! A `Read` runs the commands of its operation itself, with `LC_ALL=C`, so
-//! that a refusal, recab's `permission` class and a timeout carry the `kind`
-//! of PLAN.md 3.1; what is left for the helper is [`Read::command`], which is
-//! `true`.
+//! A [`Read`] starts its own commands, so that the exit status and standard
+//! error are in hand when a command fails: exit 21 is `refused`, exit 13 or
+//! recab's class `permission` is `needs-admin`, anything else `failed`, in the
+//! command's own words. Every command of a read starts in `/`, under
+//! `LC_ALL=C`, with no standard input, in a process group of its own; the time
+//! limit (60 seconds, 300 for `recipe.upstream`) is for the whole answer, and
+//! a command that writes more than 16 MiB on standard output is killed and
+//! answered `failed`. JSON answers are checked for their schema: Recipe's and
+//! recab's carry `schema_version`, recupdate's and the release files carry
+//! `schema`, and another number, a value that is not a whole number or a
+//! missing field is an error that says what came ([`Schema`]).
 
 use crate::wire::{EventSink, Failure, FailureKind, RunTask};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -106,7 +111,8 @@ pub enum Kind {
     PortNumber,
     /// True, false or absent; `keep`, and `open` for a port.
     Bool,
-    /// True or absent; `only_program`, `discard`, `reinstall`, `cancel`, `unchecked`.
+    /// True (false is the same as absent): `only_program`, `discard`,
+    /// `reinstall`, `cancel`, `unchecked`.
     Flag,
     /// `"downloads"` or `"build"`.
     Cleanup,
@@ -114,7 +120,8 @@ pub enum Kind {
     Action,
     /// A journal priority, 0 to 7.
     Priority,
-    /// A time in journalctl's own form.
+    /// A time in journalctl's own form (`yesterday`, `-1h`, `2026-12-13 10:00`),
+    /// or `boot`: this start-up, which becomes `--boot`.
     Since,
     /// A journal cursor, for older or newer lines.
     Cursor,
@@ -714,6 +721,13 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
         },
         Kind::Names => {
             let list = value.as_array().ok_or_else(|| wrong("a list of names"))?;
+            if list.len() > MOST_NAMES {
+                return Err(bad_request(format!(
+                    "`{}` takes at most {MOST_NAMES} names in one ask; {} came.",
+                    op.name,
+                    list.len()
+                )));
+            }
             let mut checked = Vec::with_capacity(list.len());
             for item in list {
                 let text = item.as_str().ok_or_else(|| wrong("a list of names"))?;
@@ -801,7 +815,7 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
         Kind::Flag => match value.as_bool() {
             Some(true) => Ok(Value::Bool(true)),
             Some(false) => Ok(Value::Bool(false)),
-            None => Err(wrong("true")),
+            None => Err(wrong("true or false")),
         },
         Kind::Cleanup => match value.as_str() {
             Some("downloads") => Ok(Value::String("downloads".into())),
@@ -823,7 +837,7 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
         }
         Kind::Since => {
             let text = value.as_str().ok_or_else(|| wrong("a time"))?;
-            if !readable(text, 128) || text.starts_with('-') {
+            if !readable(text, 128) || text.is_empty() {
                 return Err(bad_request(format!("`{text}` is not a time.")));
             }
             Ok(Value::String(text.into()))
@@ -845,6 +859,9 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
     }
 }
 
+/// The most names one ask may carry.
+const MOST_NAMES: usize = 200;
+
 /// A recipe name: `[a-z0-9._-]{1,128}`, optionally after `SOURCE:`.
 fn qualified_name(text: &str) -> Option<String> {
     match text.split_once(':') {
@@ -857,9 +874,14 @@ fn qualified_name(text: &str) -> Option<String> {
     }
 }
 
-/// `[a-z0-9._-]{1,128}`, and nothing that starts with `-`.
+/// `[a-z0-9._-]{1,128}`, and nothing that starts with `-`. A name made only of
+/// dots (`.`, `..`) is a folder, not a name.
 fn plain_name(text: &str) -> Option<()> {
-    if text.is_empty() || text.len() > 128 || text.starts_with('-') {
+    if text.is_empty()
+        || text.len() > 128
+        || text.starts_with('-')
+        || text.bytes().all(|byte| byte == b'.')
+    {
         return None;
     }
     text.bytes()
@@ -973,18 +995,13 @@ pub fn prepare(name: &str, args: Value, dev: bool) -> Result<Prepared, Failure> 
     }
 }
 
-/// A read: the command the helper runs, how its output becomes the answer,
-/// and when to give up on it.
+/// A read: how its commands run, how their output becomes the answer, and
+/// when to give up on it.
 #[derive(Debug)]
 pub struct Read {
-    /// The program and its arguments, program first. It is never empty, and it
-    /// is `true`: the commands of an operation run from here, not in the
-    /// helper, because a refusal (exit 21), recab's `permission` class and a
-    /// timeout carry the `kind` of PLAN.md 3.1, and that needs the exit status
-    /// and the standard error, which the helper does not hand back.
-    pub command: Vec<String>,
-    /// How long each command is given, in seconds (PLAN.md 3.2: 60, or 300 for
-    /// `recipe.upstream`).
+    /// How long the whole answer is given, in seconds (PLAN.md 3.2: 60, or 300
+    /// for `recipe.upstream`). The limit is for all the commands of the answer
+    /// together, not for each.
     pub seconds: u64,
     work: Work,
     port_used: Option<u16>,
@@ -1001,14 +1018,35 @@ enum Work {
     Own(Own),
 }
 
+/// What a JSON answer says about its own form, and which number this console
+/// reads. The apps read these same fields (`gui/kit/release.cpp` reads
+/// `schema`, `RecipeClient::query` and recab's client read `schema_version`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Schema {
+    /// `schema_version`, a whole number, and it must be this one: Recipe's
+    /// answers, and recab's.
+    Version(u64),
+    /// `schema`, a whole number, and it must be this one: recupdate's answers
+    /// and the two release files.
+    Plain(u64),
+}
+
+impl Schema {
+    fn field(self) -> &'static str {
+        match self {
+            Schema::Plain(_) => "schema",
+            _ => "schema_version",
+        }
+    }
+}
+
 /// How one command's output becomes the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Single {
-    /// JSON whose `schema_version`, when it names one, is 1: Recipe's and
-    /// recupdate's form.
-    Json,
-    /// JSON of another form, as `recab status --json` answers schema 12.
-    JsonSchema(u32),
+    /// JSON of the named schema.
+    Json(Schema),
+    /// The command's JSON when it printed a JSON object or list (`recab
+    /// settings reset` and `restore` print no schema), else its text.
     JsonOrText,
     /// The command changed something; the answer is `{}`.
     Nothing,
@@ -1023,7 +1061,7 @@ pub(crate) enum Own {
     About { ab: bool },
     Who,
     Services,
-    Logs { command: Vec<String> },
+    Logs(system::LogQuery),
     Disks,
     Network,
     Release { state: PathBuf, release: PathBuf },
@@ -1033,7 +1071,6 @@ impl Read {
     /// A read of one command.
     pub(crate) fn one(reading: Single, command: Vec<String>, limit: Duration) -> Read {
         Read {
-            command: vec!["true".to_string()],
             seconds: limit.as_secs(),
             work: Work::Solo {
                 reading,
@@ -1047,7 +1084,6 @@ impl Read {
     /// both have run.
     pub(crate) fn two(reading: Single, first: Vec<String>, then: Vec<String>) -> Read {
         Read {
-            command: vec!["true".to_string()],
             seconds: READ_LIMIT.as_secs(),
             work: Work::Solo {
                 reading,
@@ -1060,39 +1096,103 @@ impl Read {
     /// One of recweb's own answers, which runs the commands it needs itself.
     pub(crate) fn own(own: Own, port: Option<u16>) -> Read {
         Read {
-            command: vec!["true".to_string()],
             seconds: READ_LIMIT.as_secs(),
             work: Work::Own(own),
             port_used: port,
         }
     }
 
-    pub(crate) fn port_used(&self) -> Option<u16> {
-        self.port_used
-    }
-
-    fn limit(&self) -> Duration {
-        Duration::from_secs(self.seconds.max(1))
-    }
-
-    /// Run one command within this read's limit.
-    pub(crate) fn run(&self, argv: &[&str]) -> Result<Out, Failure> {
-        let argv: Vec<String> = argv.iter().map(|word| (*word).to_string()).collect();
-        run(&argv, self.limit())
-    }
-
-    /// The answer.
-    pub fn read(&self, _stdout: &[u8]) -> Result<Value, Failure> {
+    /// The answer. The helper calls this and nothing else: every command of
+    /// the read starts here, in `/`, under `LC_ALL=C`, with no standard input,
+    /// in a process group of its own, and the limit covers them all, so that
+    /// a refusal (exit 21), recab's `permission` class (exit 13) and a timeout
+    /// carry the `kind` of PLAN.md 3.1.
+    pub fn read(&self) -> Result<Value, Failure> {
+        let limit = Duration::from_secs(self.seconds.max(1));
+        let ctx = Ctx {
+            deadline: Instant::now() + limit,
+            limit,
+            port_used: self.port_used,
+        };
         match &self.work {
             Work::Solo { reading, commands } => {
                 let mut last = None;
                 for argv in commands {
-                    last = Some(run(argv, self.limit())?);
+                    last = Some(exec(argv, &ctx).map_err(Trouble::into_failure).and_then(
+                        |out| {
+                            if out.success() {
+                                Ok(out)
+                            } else {
+                                Err(what_it_said(&out))
+                            }
+                        },
+                    )?);
                 }
                 let out = last.ok_or_else(|| failed("there was nothing to run"))?;
                 answer(*reading, &out.argv, &out.stdout)
             }
-            Work::Own(own) => system::compose(own, self),
+            Work::Own(own) => system::compose(own, &ctx),
+        }
+    }
+}
+
+/// What the commands of one read share: when the answer must be there, and
+/// the port this page is served on.
+pub(crate) struct Ctx {
+    deadline: Instant,
+    limit: Duration,
+    port_used: Option<u16>,
+}
+
+impl Ctx {
+    pub(crate) fn port_used(&self) -> Option<u16> {
+        self.port_used
+    }
+
+    /// Run one command; a command that ends with a failure is an `Err` with
+    /// its own words.
+    pub(crate) fn run(&self, argv: &[&str]) -> Result<Out, Failure> {
+        self.run_words(&words(argv))
+    }
+
+    pub(crate) fn run_words(&self, argv: &[String]) -> Result<Out, Failure> {
+        let out = exec(argv, self).map_err(Trouble::into_failure)?;
+        if out.success() {
+            Ok(out)
+        } else {
+            Err(what_it_said(&out))
+        }
+    }
+
+    /// Run one command and say what happened to it, whatever the exit status:
+    /// for commands whose output counts although they ended with 1 (`df`), and
+    /// for the ones whose absence is an answer.
+    pub(crate) fn try_run(&self, argv: &[&str]) -> Result<Out, Trouble> {
+        exec(&words(argv), self)
+    }
+
+    pub(crate) fn try_words(&self, argv: &[String]) -> Result<Out, Trouble> {
+        exec(argv, self)
+    }
+}
+
+fn words(argv: &[&str]) -> Vec<String> {
+    argv.iter().map(|word| (*word).to_string()).collect()
+}
+
+/// Why a command did not give an `Out`.
+pub(crate) enum Trouble {
+    /// The program is not there.
+    Missing(Failure),
+    /// It could not be started, was waited on in vain, wrote too much or ran
+    /// out of time.
+    Other(Failure),
+}
+
+impl Trouble {
+    pub(crate) fn into_failure(self) -> Failure {
+        match self {
+            Trouble::Missing(failure) | Trouble::Other(failure) => failure,
         }
     }
 }
@@ -1100,8 +1200,7 @@ impl Read {
 /// The command's own words, one line, or a text until its end.
 fn answer(reading: Single, argv: &[String], stdout: &str) -> Result<Value, Failure> {
     match reading {
-        Single::Json => json_answer(argv, stdout, 1),
-        Single::JsonSchema(schema) => json_answer(argv, stdout, schema),
+        Single::Json(schema) => json_answer(argv, stdout, schema),
         Single::JsonOrText => match serde_json::from_str::<Value>(stdout.trim()) {
             Ok(value) if value.is_object() || value.is_array() => Ok(value),
             _ => Ok(Value::String(stdout.to_string())),
@@ -1111,10 +1210,10 @@ fn answer(reading: Single, argv: &[String], stdout: &str) -> Result<Value, Failu
     }
 }
 
-/// A command's JSON answer, checked as the apps check it: what is not JSON,
-/// and what is JSON of a schema this console does not know, are errors. A JSON
-/// that names no schema is taken as it is.
-fn json_answer(argv: &[String], stdout: &str, expected: u32) -> Result<Value, Failure> {
+/// A command's JSON answer, checked as the apps check it: what is not JSON
+/// and what is JSON of another schema than this console reads, or of none
+/// where one is expected, are errors that say what came.
+fn json_answer(argv: &[String], stdout: &str, schema: Schema) -> Result<Value, Failure> {
     let text = stdout.trim();
     let value: Value = serde_json::from_str(text).map_err(|_| {
         let said = tail(text);
@@ -1128,16 +1227,53 @@ fn json_answer(argv: &[String], stdout: &str, expected: u32) -> Result<Value, Fa
         })
         .with_command(argv)
     })?;
-    if let Some(version) = value.get("schema_version").and_then(Value::as_i64) {
-        if version as u64 != u64::from(expected) {
-            return Err(failed(format!(
-                "`{}` answered in a form this console does not know (schema {version}; it reads schema {expected})",
-                describe(argv)
-            ))
-            .with_command(argv));
-        }
-    }
+    check_schema(&value, schema, "answered").map_err(|problem| {
+        failed(format!("`{}` {problem}", describe(argv))).with_command(argv)
+    })?;
     Ok(value)
+}
+
+/// Check an answer's schema: the sentence completes "`command` …", or "The
+/// file … …", and `verb` is what the thing did ("answered", "says").
+pub(crate) fn check_schema(value: &Value, schema: Schema, verb: &str) -> Result<(), String> {
+    let Some(object) = value.as_object() else {
+        return Err(format!(
+            "{verb} something that is not a JSON object, which this console cannot read."
+        ));
+    };
+    let field = schema.field();
+    let found = object.get(field);
+    match schema {
+        Schema::Version(expected) | Schema::Plain(expected) => match found {
+            None => Err(format!(
+                "{verb} with no `{field}`; this console reads `{field}` {expected}."
+            )),
+            Some(number) => match number.as_u64() {
+                Some(got) if got == expected => Ok(()),
+                Some(got) => Err(format!(
+                    "{verb} in a form this console does not know (`{field}` {got}; it reads `{field}` {expected})."
+                )),
+                None => Err(format!(
+                    "{verb} with `{field}` {}, which is not a whole number; this console reads `{field}` {expected}.",
+                    shown_value(number)
+                )),
+            },
+        },
+    }
+}
+
+/// A JSON value for a sentence, short.
+fn shown_value(value: &Value) -> String {
+    let text = value.to_string();
+    if text.len() > 60 {
+        let mut end = 60;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…", &text[..end])
+    } else {
+        text
+    }
 }
 
 // ---------------------------------------------------------------- the programs
@@ -1165,11 +1301,32 @@ pub struct Programs {
     pub release_file: PathBuf,
 }
 
+/// Where the system's programs are looked for, in this order: the places the
+/// apps look, and nowhere else (no `PATH`, which a person's helper inherits).
+const PROGRAM_FOLDERS: &[&str] = &[
+    "/usr/bin",
+    "/usr/sbin",
+    "/bin",
+    "/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+];
+
+/// The absolute path of a system program: the first of [`PROGRAM_FOLDERS`]
+/// that has it. When none has, the first path, so that the failure names it.
+pub(crate) fn tool(name: &str) -> String {
+    PROGRAM_FOLDERS
+        .iter()
+        .map(|folder| format!("{folder}/{name}"))
+        .find(|path| std::path::Path::new(path).exists())
+        .unwrap_or_else(|| format!("{}/{name}", PROGRAM_FOLDERS[0]))
+}
+
 impl Programs {
     /// The programs and facts, read in one place. `dev` is `--dev`: only then
     /// do the `RECWEB_*` variables name anything.
     pub fn read(dev: bool) -> Programs {
-        let program = |variable: &str, default: &str| -> PathBuf {
+        let named = |variable: &str, default: PathBuf| -> PathBuf {
             if dev {
                 if let Some(value) = std::env::var_os(variable) {
                     if !value.is_empty() {
@@ -1177,17 +1334,7 @@ impl Programs {
                     }
                 }
             }
-            PathBuf::from(default)
-        };
-        let fact = |variable: &str, default: &str| -> PathBuf {
-            if dev {
-                if let Some(value) = std::env::var_os(variable) {
-                    if !value.is_empty() {
-                        return PathBuf::from(value);
-                    }
-                }
-            }
-            PathBuf::from(default)
+            default
         };
         let ab = match (dev, std::env::var("RECWEB_AB").ok().as_deref()) {
             (true, Some("1")) => true,
@@ -1198,14 +1345,20 @@ impl Programs {
             }
         };
         Programs {
-            recipe: program("RECWEB_RECIPE", "/usr/bin/recipe"),
-            recab: program("RECWEB_RECAB", "/usr/bin/recab"),
-            recupdate: program("RECWEB_RECUPDATE", "/usr/bin/recupdate"),
-            reboot: program("RECWEB_REBOOT", "/sbin/reboot"),
+            recipe: named("RECWEB_RECIPE", PathBuf::from(tool("recipe"))),
+            recab: named("RECWEB_RECAB", PathBuf::from(tool("recab"))),
+            recupdate: named("RECWEB_RECUPDATE", PathBuf::from(tool("recupdate"))),
+            reboot: named("RECWEB_REBOOT", PathBuf::from(tool("reboot"))),
             ab,
-            recipe_store: fact("RECWEB_RECIPE_STORE", "/var/lib/recipe"),
-            recupdate_state: fact("RECWEB_RECUPDATE_STATE", "/var/lib/recupdate"),
-            release_file: fact("RECWEB_RELEASE_FILE", "/usr/lib/levitate/release.json"),
+            recipe_store: named("RECWEB_RECIPE_STORE", PathBuf::from("/var/lib/recipe")),
+            recupdate_state: named(
+                "RECWEB_RECUPDATE_STATE",
+                PathBuf::from("/var/lib/recupdate"),
+            ),
+            release_file: named(
+                "RECWEB_RELEASE_FILE",
+                PathBuf::from("/usr/lib/levitate/release.json"),
+            ),
         }
     }
 }
@@ -1218,27 +1371,40 @@ pub(crate) const READ_LIMIT: Duration = Duration::from_secs(60);
 /// `recipe.upstream` goes to the network, and takes longer.
 pub(crate) const UPSTREAM_LIMIT: Duration = Duration::from_secs(300);
 
-/// One command that ran.
+/// One command that ended.
 pub(crate) struct Out {
     pub argv: Vec<String>,
+    /// The exit status; -1 when a signal ended it.
     pub code: i32,
+    /// The signal that ended it, when one did.
+    pub signal: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
 
-/// Run one command with `LC_ALL=C` and no standard input, giving up after
-/// `limit` with the sentence the apps give.
+impl Out {
+    pub(crate) fn success(&self) -> bool {
+        self.code == 0 && self.signal.is_none()
+    }
+}
+
+/// Run one command and report how it ended.
 ///
-/// The command runs in a process group of its own, so that giving up takes the
-/// programs it started with it; otherwise one of them keeps the pipes open and
-/// the read never ends. Standard output is read up to 16 MiB and standard
-/// error up to 64 KiB, as the helper reads a run's.
-pub(crate) fn run(argv: &[String], limit: Duration) -> Result<Out, Failure> {
+/// It starts in `/` (so that a file in some current folder is not taken for a
+/// program or a recipe), under `LC_ALL=C`, with no standard input, in a
+/// process group of its own. Giving up, because the answer's time is out or
+/// because it wrote too much, kills the whole group: a program the command
+/// started would otherwise keep the pipes open and the read would never end.
+/// Standard output is read up to 16 MiB: more is an error at once. Standard
+/// error is read up to 64 KiB and the rest is thrown away, the command goes
+/// on.
+fn exec(argv: &[String], ctx: &Ctx) -> Result<Out, Trouble> {
     let Some((program, arguments)) = argv.split_first() else {
-        return Err(failed("there is no command to run"));
+        return Err(Trouble::Other(failed("there is no command to run")));
     };
     let mut child = Command::new(program)
         .args(arguments)
+        .current_dir("/")
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1246,12 +1412,18 @@ pub(crate) fn run(argv: &[String], limit: Duration) -> Result<Out, Failure> {
         .process_group(0)
         .spawn()
         .map_err(|error| {
-            failed(format!(
+            let failure = failed(format!(
                 "`{}` could not be started: {error}",
                 describe(argv)
             ))
-            .with_command(argv)
+            .with_command(argv);
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Trouble::Missing(failure)
+            } else {
+                Trouble::Other(failure)
+            }
         })?;
+    let group = child.id() as i32;
     let stdout = child.stdout.take().expect("standard output is piped");
     let stderr = child.stderr.take().expect("standard error is piped");
     let out_fd = stdout.as_raw_fd();
@@ -1260,7 +1432,6 @@ pub(crate) fn run(argv: &[String], limit: Duration) -> Result<Out, Failure> {
         // `read` below only takes what is there when `poll` said so.
         unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) };
     }
-    let deadline = Instant::now() + limit;
     let mut output = Vec::new();
     let mut errors = Vec::new();
     let mut out_open = true;
@@ -1268,6 +1439,7 @@ pub(crate) fn run(argv: &[String], limit: Duration) -> Result<Out, Failure> {
     let mut status = None;
     let mut ended = None;
     let mut timed_out = false;
+    let mut too_big = false;
     let mut waited = None;
     loop {
         if status.is_none() && waited.is_none() {
@@ -1289,14 +1461,11 @@ pub(crate) fn run(argv: &[String], limit: Duration) -> Result<Out, Failure> {
                 break;
             }
         }
-        if status.is_none() && Instant::now() >= deadline {
-            timed_out = true;
-            // The whole group: a program the command started holds the pipes.
-            let group = child.id() as i32;
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-            let _ = child.kill();
-            let _ = child.wait();
-            break;
+        if Instant::now() >= ctx.deadline {
+            timed_out = status.is_none();
+            if timed_out {
+                break;
+            }
         }
         let mut polls = [
             libc::pollfd {
@@ -1313,43 +1482,68 @@ pub(crate) fn run(argv: &[String], limit: Duration) -> Result<Out, Failure> {
         let ready = unsafe { libc::poll(polls.as_mut_ptr(), 2, POLL_MILLIS) };
         if ready > 0 {
             if polls[0].revents != 0 {
-                out_open = drain(out_fd, &mut output, STDOUT_CAP);
+                match drain(out_fd, &mut output, STDOUT_CAP, false) {
+                    Drain::Open => {}
+                    Drain::Closed => out_open = false,
+                    Drain::Over => {
+                        too_big = true;
+                        break;
+                    }
+                }
             }
             if polls[1].revents != 0 {
-                err_open = drain(err_fd, &mut errors, STDERR_CAP);
+                if let Drain::Closed | Drain::Over = drain(err_fd, &mut errors, STDERR_CAP, true) {
+                    err_open = false;
+                }
             }
         }
     }
+    let leftovers = ended.is_some() && (out_open || err_open);
+    if timed_out || too_big || waited.is_some() || leftovers {
+        // The whole group: a program the command started holds the pipes.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+        if status.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
     if let Some(error) = waited {
-        return Err(failed(format!(
-            "`{}` could not be waited for: {error}",
-            describe(argv)
-        ))
-        .with_command(argv));
+        return Err(Trouble::Other(
+            failed(format!(
+                "`{}` could not be waited for: {error}",
+                describe(argv)
+            ))
+            .with_command(argv),
+        ));
+    }
+    if too_big {
+        return Err(Trouble::Other(
+            failed(format!(
+                "`{}` wrote more than {} MiB, which this console does not take.",
+                describe(argv),
+                STDOUT_CAP / (1024 * 1024)
+            ))
+            .with_command(argv),
+        ));
     }
     if timed_out {
-        return Err(Failure::new(
-            FailureKind::Failed,
-            no_answer(argv, limit),
-        )
-        .with_command(argv));
+        return Err(Trouble::Other(
+            failed(no_answer(argv, ctx.limit)).with_command(argv),
+        ));
     }
     let status = status.expect("a status when it did not time out");
-    let out = Out {
+    Ok(Out {
         argv: argv.to_vec(),
         code: status.code().unwrap_or(-1),
+        signal: status.signal(),
         stdout: String::from_utf8_lossy(&output).into_owned(),
         stderr: String::from_utf8_lossy(&errors).into_owned(),
-    };
-    if !status.success() {
-        return Err(what_it_said(&out));
-    }
-    Ok(out)
+    })
 }
 
-/// Standard output is read up to this much, and standard error to
-/// [`STDERR_CAP`]: a command that writes more is read no further, and gets the
-/// broken pipe.
+/// Standard output is read up to this much and no more: a command that writes
+/// more is killed. Standard error is kept up to [`STDERR_CAP`]; what follows
+/// is read and thrown away.
 const STDOUT_CAP: usize = 16 * 1024 * 1024;
 const STDERR_CAP: usize = 64 * 1024;
 /// How long `poll` waits before the child is looked at again, in milliseconds.
@@ -1357,10 +1551,23 @@ const POLL_MILLIS: i32 = 20;
 /// How long the pipes are still read after the command has ended, when a
 /// program it started holds them.
 const GRACE: Duration = Duration::from_millis(200);
+/// The most one call of [`drain`] takes before the deadline is looked at again.
+const DRAIN_AT_MOST: usize = 1024 * 1024;
 
-/// Take what the pipe has. True while it is still open.
-fn drain(fd: i32, into: &mut Vec<u8>, cap: usize) -> bool {
+enum Drain {
+    /// Nothing more for now.
+    Open,
+    /// The command closed it.
+    Closed,
+    /// More than the cap, and the cap is a limit.
+    Over,
+}
+
+/// Take what the pipe has. With `discard`, what does not fit under `cap` is
+/// read and dropped; without, it is [`Drain::Over`].
+fn drain(fd: i32, into: &mut Vec<u8>, cap: usize, discard: bool) -> Drain {
     let mut buffer = [0u8; 16 * 1024];
+    let mut taken = 0;
     loop {
         let read = unsafe {
             libc::read(
@@ -1370,22 +1577,27 @@ fn drain(fd: i32, into: &mut Vec<u8>, cap: usize) -> bool {
             )
         };
         if read > 0 {
+            let read = read as usize;
             let room = cap.saturating_sub(into.len());
-            into.extend_from_slice(&buffer[..(read as usize).min(room)]);
-            if into.len() >= cap {
-                return false;
+            if read > room && !discard {
+                return Drain::Over;
+            }
+            into.extend_from_slice(&buffer[..read.min(room)]);
+            taken += read;
+            if taken >= DRAIN_AT_MOST {
+                return Drain::Open;
             }
             continue;
         }
         if read == 0 {
-            return false;
+            return Drain::Closed;
         }
         let error = std::io::Error::last_os_error();
-        return match error.kind() {
+        match error.kind() {
             std::io::ErrorKind::Interrupted => continue,
-            std::io::ErrorKind::WouldBlock => true,
-            _ => false,
-        };
+            std::io::ErrorKind::WouldBlock => return Drain::Open,
+            _ => return Drain::Closed,
+        }
     }
 }
 
@@ -1398,17 +1610,55 @@ fn no_answer(argv: &[String], limit: Duration) -> String {
     )
 }
 
-/// Why a command that failed did: its own words whenever it has any, and
-/// recab's class, so that `permission` becomes the password question.
-fn what_it_said(out: &Out) -> Failure {
-    let mut kind = if out.code == 21 {
-        FailureKind::Refused
-    } else {
-        FailureKind::Failed
+/// The error payload recab (and Recipe, where it does) prints on standard
+/// error with `--json`: the whole text when it is one JSON object, else the
+/// last line that is one, else the last JSON object that runs to the end (a
+/// `recab: warning:` line may come before it).
+fn error_payload(errors: &str) -> Option<Map<String, Value>> {
+    let text = errors.trim();
+    let object = |text: &str| match serde_json::from_str::<Value>(text.trim()) {
+        Ok(Value::Object(map)) => Some(map),
+        _ => None,
+    };
+    if let Some(map) = object(text) {
+        return Some(map);
+    }
+    for line in text.lines().rev() {
+        if line.trim_start().starts_with('{') {
+            if let Some(map) = object(line) {
+                return Some(map);
+            }
+        }
+    }
+    // A payload over several lines: from a line that opens with `{` to the end.
+    let mut starts: Vec<usize> = text.match_indices("\n{").map(|(at, _)| at + 1).collect();
+    starts.reverse();
+    starts.into_iter().find_map(|start| object(&text[start..]))
+}
+
+/// Why a command that failed did: its own words whenever it has any. Kinds:
+/// exit 21 is `refused`; exit 13, or the class `permission` in its error
+/// payload, is `needs-admin` (the password question); everything else is
+/// `failed`.
+pub(crate) fn what_it_said(out: &Out) -> Failure {
+    if let Some(signal) = out.signal {
+        return Failure {
+            kind: FailureKind::Failed,
+            text: format!(
+                "`{}` was ended by signal {signal}.",
+                describe(&out.argv)
+            ),
+            command: Some(describe(&out.argv)),
+            code: None,
+        };
+    }
+    let mut kind = match out.code {
+        21 => FailureKind::Refused,
+        13 => FailureKind::NeedsAdmin,
+        _ => FailureKind::Failed,
     };
     let mut text = String::new();
-    let errors = out.stderr.trim();
-    if let Ok(Value::Object(payload)) = serde_json::from_str::<Value>(errors) {
+    if let Some(payload) = error_payload(&out.stderr) {
         let class = payload
             .get("class")
             .and_then(Value::as_str)
@@ -1421,16 +1671,8 @@ fn what_it_said(out: &Out) -> Failure {
         if let Some(message) = payload.get("message").and_then(Value::as_str) {
             text = message.to_string();
         }
-        match class {
-            Some("permission") => kind = FailureKind::NeedsAdmin,
-            Some("stopped") => kind = FailureKind::Refused,
-            Some("cancelled") => kind = FailureKind::Refused,
-            _ => {}
-        }
-        if let Some(code) = payload.get("code").and_then(Value::as_u64) {
-            if code == 13 {
-                kind = FailureKind::NeedsAdmin;
-            }
+        if class == Some("permission") || payload.get("code").and_then(Value::as_u64) == Some(13) {
+            kind = FailureKind::NeedsAdmin;
         }
     }
     if text.is_empty() {
@@ -1470,7 +1712,7 @@ pub(crate) fn describe(argv: &[String]) -> String {
 /// The longest text a failure carries, from its end, where the reason is.
 const TAIL_BYTES: usize = 8000;
 
-fn tail(text: &str) -> Option<String> {
+pub(crate) fn tail(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
@@ -1491,6 +1733,43 @@ fn first_line(text: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+
+/// The biggest file a read takes: recipes and the two release files are small.
+pub(crate) const FILE_LIMIT: u64 = 1024 * 1024;
+
+/// A regular file's bytes, at most [`FILE_LIMIT`]. It is opened without
+/// blocking (a FIFO would otherwise stop the helper), a symbolic link is
+/// followed, and what it leads to must be a regular file.
+pub(crate) fn read_regular(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("it is not a regular file".to_string());
+    }
+    if metadata.len() > FILE_LIMIT {
+        return Err(format!(
+            "it is larger than {} MiB",
+            FILE_LIMIT / (1024 * 1024)
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(format!(
+            "it is larger than {} MiB",
+            FILE_LIMIT / (1024 * 1024)
+        ));
+    }
+    Ok(bytes)
 }
 
 // ------------------------------------------------------------------- failures
@@ -1521,7 +1800,7 @@ pub struct About {
     /// `/var/lib/recab/installation.json` exists.
     pub roots: u8,
     pub kernel: String,
-    /// Unix seconds.
+    /// Seconds since the machine started.
     pub uptime_secs: u64,
     pub load: [f64; 3],
     pub cpus: u32,
@@ -1554,7 +1833,10 @@ pub struct Swap {
     pub free: u64,
 }
 
-/// `system.who`: who else is signed in.
+/// `system.who`: every session in the machine's login records (utmp) whose
+/// process is still there, this person's own other sessions included. The
+/// browser sign-ins of recweb are not in those records, so there is nothing of
+/// the asking person's own present session to leave out.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhoElseList {
     pub others: Vec<WhoElse>,
@@ -1563,6 +1845,9 @@ pub struct WhoElseList {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhoElse {
     pub user: String,
+    /// The terminal, as `pts/1` or `tty1`.
+    pub line: String,
+    /// Where from: the host or address, else the terminal.
     pub from: String,
     /// Unix seconds.
     pub since: u64,
@@ -1623,6 +1908,9 @@ pub struct DisksRead {
     /// lsblk's own `blockdevices` tree.
     pub disks: Value,
     pub mounts: Vec<Mount>,
+    /// Why `disks` is empty, when `lsblk` failed: its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1643,8 +1931,12 @@ pub struct Mount {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkRead {
     pub links: Vec<Link>,
+    /// The default route's gateway; left out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<String>,
+    /// Why `links` and `gateway` are empty, when `ip` failed: its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links_why: Option<String>,
     pub firewall: Firewall,
 }
 
@@ -1662,10 +1954,25 @@ pub struct Firewall {
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The zone the page is changed in: the active zone that has the default
+    /// route's interface, else the default zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// What that zone lets in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<Vec<Open>>,
+    /// Every active zone, that one first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zones: Option<Vec<Zone>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Zone {
+    pub zone: String,
+    /// True for the firewall's default zone.
+    pub default: bool,
+    pub interfaces: Vec<String>,
+    pub open: Vec<Open>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

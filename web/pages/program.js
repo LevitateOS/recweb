@@ -2,28 +2,34 @@
 // the steps, the recipe itself, and the changes. Install and Update start at
 // once; Remove asks first. Nothing here decides anything about software.
 
-import { ask, change } from "../api.js";
+import { ask } from "../api.js";
 import { el } from "../kit/dom.js";
-import { panel, facts, button, copyForAgent } from "../kit/panel.js";
+import { panel, facts, button, copyForAgent, stack } from "../kit/panel.js";
 import { before } from "../kit/before.js";
-import { go, flash } from "../kit/frame.js";
-import { bytes } from "../kit/words.js";
-
-const COUNTED = {
-  office: "Office",
-  mail: "Mail",
-  chat: "Chat",
-  web: "Web",
-  media: "Media",
-  graphics: "Graphics",
-  development: "Developer tools",
-  games: "Games",
-  utilities: "Utilities",
-  "drivers-codecs": "Drivers and codecs",
-};
-
-const categoryTitle = (id) => COUNTED[id] || id || "";
-const shown = (recipe) => (recipe && recipe.about && recipe.about.title) || (recipe && recipe.name) || "";
+import { startRun } from "../kit/run.js";
+import { adminLine } from "../kit/release.js";
+import { flash } from "../kit/frame.js";
+import {
+  bytes,
+  categoryTitle,
+  counted,
+  day,
+  installedOn,
+  listOf,
+  marksOf,
+  mePackages,
+  originName,
+  placesOf,
+  qualified,
+  quiet,
+  readPlaces,
+  refusalText,
+  removalWords,
+  removeCommand,
+  systemOnly,
+  titleOf,
+  unavailableLine,
+} from "../kit/words.js";
 
 const LIST_FIELDS = ["network", "inputs", "outputs"];
 
@@ -32,48 +38,17 @@ function namesIn(value) {
   return String(value).split(", ").filter(Boolean);
 }
 
-// A newer recipe asks for more: exactly what Recipe called "added" or
-// "raised". recweb does not classify anything Recipe did not.
-function changeAsksMore(change) {
-  if (!change) return false;
-  const kind = String(change.kind || "");
-  return kind === "added" || kind === "raised";
-}
-
-function updateAsksMore(update) {
-  return Boolean(update) && Array.isArray(update.changes) && update.changes.some(changeAsksMore);
-}
-
-const refusalText = (error) => String((error && error.text) || error || "").trim().replace(/^Error:\s*/, "");
-
-async function soft(op, args, fallback = null) {
+// The home page a recipe names, as a link only when it is http or https; it
+// comes from outside and may be anything.
+function homepageLink(address) {
+  let url;
   try {
-    return await ask(op, args);
-  } catch (error) {
-    return fallback;
+    url = new URL(String(address));
+  } catch {
+    return null;
   }
-}
-
-function routeParts() {
-  const raw = String(location.hash || "").replace(/^#\/?/, "");
-  const cut = raw.indexOf("?");
-  return (cut < 0 ? raw : raw.slice(0, cut)).split("/").filter(Boolean);
-}
-
-function pageName(params) {
-  const given = (params && (params.name || params[0])) || routeParts()[1];
-  return given ? decodeURIComponent(String(given)) : "";
-}
-
-const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-function longDate(seconds) {
-  if (!seconds) return "";
-  return new Date(seconds * 1000).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  return el("a", { class: "l", href: url.href, rel: "noreferrer noopener", target: "_blank" }, url.hostname);
 }
 
 function hostOf(address) {
@@ -85,7 +60,8 @@ function endpointText(endpoint) {
   const text = String(endpoint || "");
   const colon = text.lastIndexOf(":");
   if (colon < 0) return text;
-  return `${text.slice(0, colon)} (port ${text.slice(colon + 1)})`;
+  const port = text.slice(colon + 1);
+  return port === "443" ? text.slice(0, colon) : `${text.slice(0, colon)} (port ${port})`;
 }
 
 function endpointsText(endpoints) {
@@ -99,101 +75,85 @@ function pinWords(source) {
   return "checked against a checksum the recipe's author took at first download";
 }
 
-// The upstream answers the person asked for: kept across reads, as in the app.
+// What the person did on this page, kept while it is read again and dropped
+// when another program is opened or the person signs out: the upstream answers
+// they asked for, the place chosen for Install, the keep option, the open steps,
+// the recipe's file and a question that is open.
 const upstreamAnswers = new Map();
+let seen = null;
+let chosenPlace = null;
+let keepChoice = null;
+let openSteps = false;
+let code = null;
+let codeProblem = "";
+let asking = null;
+
+function forgetView() {
+  upstreamAnswers.clear();
+  seen = null;
+  chosenPlace = null;
+  keepChoice = null;
+  openSteps = false;
+  code = null;
+  codeProblem = "";
+  asking = null;
+}
 
 export const page = {
   path: "/program",
 
   async read(params) {
-    const name = pageName(params);
+    const name = params.name;
     if (!name) throw new Error("No program was named.");
-    const listAnswer = await ask("recipe.list", {});
-    const [me, everyone, updatesMe, updatesEveryone, state] = await Promise.all([
-      ask("recipe.installed", { place: "me" }),
-      ask("recipe.installed", { place: "everyone" }),
-      soft("recipe.updates", { place: "me" }),
-      soft("recipe.updates", { place: "everyone" }),
-      soft("recipe.state", { name }),
-    ]);
-    return { name, list: listAnswer, me, everyone, updatesMe, updatesEveryone, state };
+    if (name !== seen) {
+      forgetView();
+      seen = name;
+    }
+    const options = { auto: params.auto };
+    const listAnswer = await ask("recipe.list", {}, options);
+    const [places, state] = await Promise.all([readPlaces(options), quiet(ask("recipe.state", { name }, options))]);
+    return { name, list: listAnswer, ...places, state };
   },
 
-  draw(data, params) {
-    const name = data.name || pageName(params);
+  draw(data) {
+    const name = data.name;
     const recipe = (data.list.recipes || []).find((each) => each.name === name) || null;
     const origins = data.list.sources || [];
 
-    const manyRoots = Boolean(data.everyone && data.everyone.booted);
-    const bootedRoot = manyRoots ? String(data.everyone.booted.root || "") : "";
-    const otherRoot = manyRoots ? String((data.everyone.other && data.everyone.other.root) || "") : "";
-    const runningWords = bootedRoot ? `the running root (${bootedRoot})` : "the running root";
-    const otherWords = otherRoot ? `the other root (${otherRoot})` : "the other root";
-    const rootName = otherRoot || "B";
+    const places = placesOf(data.everyone);
+    const manyRoots = places.many;
+    const otherRoot = places.otherRoot;
+    const { otherWords, runningWords, otherName: rootName } = places;
 
-    const isReserved = (item) => item.name === "system-effects" || item.name === "previous-kernel";
-    const findIn = (packages) => (packages || []).find((item) => item.name === name && !isReserved(item));
-    const meItem = findIn(data.me.packages);
-    const systemItems = manyRoots ? data.everyone.booted.packages || [] : data.everyone.packages || [];
+    const findIn = (packages) => (packages || []).find((item) => item.name === name);
+    const meItem = findIn(mePackages(data.me));
+    const systemItems = places.booted;
     const computerItem = findIn(systemItems);
-    const otherItem = manyRoots ? findIn(data.everyone.other && data.everyone.other.packages) : null;
+    const otherItem = manyRoots ? findIn(places.other) : null;
     const held = [];
     if (meItem) held.push({ place: "me", item: meItem });
     if (computerItem) held.push({ place: manyRoots ? "booted" : "computer", item: computerItem });
     if (otherItem) held.push({ place: "other", item: otherItem });
 
-    const meUpdates = data.updatesMe && Array.isArray(data.updatesMe.updates) ? data.updatesMe.updates : null;
-    // As the Recipe app's `readSystemUpdates` does: a mark is kept only for
-    // software the booted root lists, and it belongs to that root's item. The
-    // `--system update` writes into the other root, but the running root is
-    // what the person sees and updates.
-    const bootedNames = new Set(systemItems.filter((item) => !item.release).map((item) => item.name));
-    const systemUpdates = data.updatesEveryone && Array.isArray(data.updatesEveryone.updates)
-      ? data.updatesEveryone.updates.filter((update) => bootedNames.has(update.name))
-      : null;
-    const meUpdate = (meUpdates && meUpdates.find((update) => update.name === name))
-      || (meItem && meItem.update) || null;
-    const systemUpdate = systemUpdates ? systemUpdates.find((update) => update.name === name) || null : null;
-    const systemPlace = manyRoots ? "other" : "computer";
+    // What Recipe says can be updated: a mark is kept only for software the
+    // running root lists, and it belongs to that root's item.
+    const marks = marksOf(data);
+    const meUpdate = marks.me.find((update) => update.name === name) || null;
+    const systemUpdate = marks.everyone ? marks.everyone.find((update) => update.name === name) || null : null;
 
     const updateOf = (place) => {
       if (place === "me") return meUpdate;
-      if (place === "booted") return computerItem ? systemUpdate : null;
-      if (place === "computer" && !manyRoots) return computerItem ? systemUpdate : null;
+      if (place === "booted" || (place === "computer" && !manyRoots)) return computerItem ? systemUpdate : null;
       return null;
     };
 
     const originOf = (source) => origins.find((each) => each.name === source) || null;
-    const originShown = (origin) => {
-      if (!origin) return "";
-      if (origin.title) return origin.title;
-      if (origin.name === "local") return "your own recipes";
-      if (origin.name === "image") return "the recipes shipped with the system";
-      return origin.name;
-    };
 
-    const qualified = () => (recipe && recipe.source ? `${recipe.source}:${name}` : name);
+    // What Recipe is given: SOURCE:NAME, so two sources with one name cannot be confused.
+    const named = qualified(data.list, name);
 
     // Software of the system itself: never "for me".
-    const libraryNeededBySystem = (wanted, seen = new Set()) => {
-      if (seen.has(wanted)) return false;
-      seen.add(wanted);
-      for (const each of data.list.recipes || []) {
-        if (!each.about || each.about.kind !== "system") continue;
-        if ((each.deps || []).includes(wanted)) return true;
-      }
-      for (const each of data.list.recipes || []) {
-        if (!each.about || each.about.kind !== "library") continue;
-        if ((each.deps || []).includes(wanted) && libraryNeededBySystem(each.name, seen)) return true;
-      }
-      return false;
-    };
-    const systemOnly = (each) => {
-      if (!each || !each.about) return false;
-      if (each.about.kind === "system") return true;
-      return each.about.kind === "library" && libraryNeededBySystem(each.name);
-    };
-    const onlySystem = systemOnly(recipe);
+    const onlySystem = systemOnly(data.list.recipes || []).has(name);
 
     const freePlaces = () => {
       const free = [];
@@ -202,14 +162,10 @@ export const page = {
       return free;
     };
 
-    const groupItems = (place) => {
-      if (place === "me") return data.me.packages || [];
-      if (place === "other") return manyRoots ? (data.everyone.other && data.everyone.other.packages) || [] : [];
-      return systemItems;
-    };
-    const neededBy = (place) => groupItems(place)
+    // What else in the root a system change goes into needs this program.
+    const neededBy = () => places.target
       .filter((item) => item.name !== name && !item.release && Array.isArray(item.dependencies) && item.dependencies.includes(name))
-      .map((item) => shown((data.list.recipes || []).find((each) => each.name === item.name)) || item.name)
+      .map((item) => titleOf((data.list.recipes || []).find((each) => each.name === item.name)) || item.name)
       .sort();
 
     const sameAsBefore = "What it may use is the same as before: the update asks for nothing new.";
@@ -217,7 +173,11 @@ export const page = {
     // `on_disk` is the only place a download with nothing installed shows up.
     const personState = data.state || {};
     const changesWords = (update) => {
-      if (!update || !Array.isArray(update.changes)) return "";
+      if (!update) return "";
+      if (!Array.isArray(update.changes)) {
+        const reason = (data.updatesEveryone && data.updatesEveryone.unknown_changes || []).find((one) => one.name === name);
+        return `What the newer recipe may use is not known. ${reason ? reason.reason : "Recipe has no record of what the installed recipe asked for."}`;
+      }
       if (!update.changes.length) return sameAsBefore;
       const parts = [];
       for (const change of update.changes) {
@@ -227,39 +187,21 @@ export const page = {
       return `What it may use changes: ${parts.join(" ")}`;
     };
 
-    // What the person pressed on this drawing of the page.
-    let chosenPlace = null;
-    // The keep option: sent only for one's own store, and only once touched.
-    let keepChoice = null;
-    let openSteps = false;
-    let asking = null;
-    let code = null;
-    let codeProblem = "";
-
     const keepArg = (place) => (place === "me" && keepChoice !== null ? keepChoice : undefined);
 
-    const start = async (op, args) => {
-      try {
-        const answer = await change(op, args);
-        if (answer && answer.run) go(`/run/${answer.run}`);
-      } catch (error) {
-        flash(refusalText(error));
-      }
-    };
-
-    const runInstall = (place) => start("recipe.install", { place, name, keep: keepArg(place) });
-    const runUpdate = (place) => start("recipe.update", { place, names: [name], keep: keepArg(place) });
+    const runInstall = (place) => startRun("recipe.install", { place, name: named, keep: keepArg(place) });
+    const runUpdate = (place) => startRun("recipe.update", { place, names: [named], keep: keepArg(place) });
     const runStep = (thePlace, step) => {
-      if (step === "download") start("recipe.download", { name });
-      else if (step === "build") start("recipe.build", { name, keep: keepArg(thePlace) });
-      else start("recipe.install", { place: thePlace, name, keep: keepArg(thePlace) });
+      if (step === "download") return startRun("recipe.download", { name: named });
+      if (step === "build") return startRun("recipe.build", { name: named, keep: keepArg(thePlace) });
+      return startRun("recipe.install", { place: thePlace, name: named, keep: keepArg(thePlace) });
     };
-    const runCleanup = (what) => start("recipe.cleanup", what ? { name, what } : { name });
-    const runRemoveOnly = (place) => start("recipe.remove", { place: place === "me" ? "me" : "everyone", name, only_program: true });
+    const runCleanup = (what) => startRun("recipe.cleanup", what ? { name: named, what } : { name: named });
+    const runRemoveOnly = (place) => startRun("recipe.remove", { place: place === "me" ? "me" : "everyone", name, only_program: true });
 
     const checkUpstream = async () => {
       try {
-        const answer = await ask("recipe.upstream", { names: [name] });
+        const answer = await ask("recipe.upstream", { names: [named] }, { auto: false });
         upstreamAnswers.set(name, (answer && answer.upstream) || []);
         show();
       } catch (error) {
@@ -269,7 +211,7 @@ export const page = {
 
     const readRecipe = async () => {
       try {
-        code = await ask("recipe.read", { name });
+        code = await ask("recipe.read", { name: named }, { auto: false });
         codeProblem = "";
       } catch (error) {
         code = null;
@@ -278,40 +220,7 @@ export const page = {
       show();
     };
 
-    const removeCommand = (place, onlyProgram) =>
-      `${place === "me" ? "recipe" : "sudo recipe --system"} remove ${qualified()} --machine-events${onlyProgram ? " --keep" : ""} --stop-on-stdin-close`;
-
-    const lastDesktop = (place) => {
-      const mine = groupItems(place).find((item) => item.name === name);
-      if (!mine || !mine.sessions) return "";
-      if (groupItems(place).some((item) => item.name !== name && item.sessions > 0)) return "";
-      const where = manyRoots ? `the other root (${otherRoot})` : "this computer";
-      return `This is the last desktop in ${where}. After it is removed the computer starts to a text login. A desktop can be installed again with Recipe from there: recipe --system install ${name}, with the name of the desktop.`;
-    };
-
-    const removeHappens = (place) => {
-      const parts = [];
-      if (place === "me") {
-        const menu = (recipe && recipe.about && recipe.about.adds && recipe.about.adds.menu) || [];
-        parts.push(menu.length
-          ? `${shown(recipe)} leaves the applications menu and is no longer installed.`
-          : "It is no longer installed.");
-      } else if (manyRoots) {
-        parts.push(place === "other"
-          ? `It is taken out of ${otherWords}, which is the only root that holds it.`
-          : `It is taken out of ${otherWords}. ${runningWords.charAt(0).toUpperCase() + runningWords.slice(1)} keeps it until root ${rootName} is started.`);
-      } else {
-        parts.push("It is taken out of this computer's system, for everyone, at once. Programs that are already running may need a restart.");
-      }
-      parts.push("Whatever is left of its downloads and build is removed with it.");
-      const keeps = (recipe && recipe.about && recipe.about.keeps) || [];
-      parts.push(keeps.length
-        ? `What it wrote in your home folder stays: ${keeps.join(", ")}.`
-        : "What it wrote in your home folder stays.");
-      const desktop = lastDesktop(place);
-      if (desktop) parts.push(desktop);
-      return parts.join(" ");
-    };
+    const cleanupCommand = `recipe cleanup ${named} --machine-events --stop-on-stdin-close`;
 
     const placeLabel = (place) => {
       if (place === "me") return "For me";
@@ -334,21 +243,35 @@ export const page = {
     };
 
     const render = () => {
+      if (asking && asking.cleanup) {
+        return stack(
+          before({
+            title: `Remove what is left of ${titleOf(recipe) || name}?`,
+            happens: "Nothing of it is installed. Whatever is left of its downloads and build is removed.",
+            command: cleanupCommand,
+            go: "Remove what is left",
+            onGo: async () => {
+              if (!(await runCleanup(""))) {
+                asking = null;
+                show();
+              }
+            },
+            onCancel: () => {
+              asking = null;
+              show();
+            },
+          }));
+      }
       if (asking) {
         const placeArg = asking.place === "me" ? "me" : "everyone";
-        return el("div", { style: "display:flex;flex-direction:column;gap:14px;min-width:0" },
+        return stack(
           before({
-            title: `Remove ${shown(recipe) || name}${asking.version ? ` ${asking.version}` : ""}?`,
-            lead: "Nothing has started. This is what will happen if you go on.",
-            happens: removeHappens(asking.place),
-            command: removeCommand(asking.place, false),
-            go: `Remove ${shown(recipe) || name}`,
+            title: `Remove ${titleOf(recipe) || name}${asking.version ? ` ${asking.version}` : ""}?`,
+            happens: [...removalWords(name, recipe, asking.place, places), asking.admin],
+            command: removeCommand(name, asking.place),
+            go: `Remove ${titleOf(recipe) || name}`,
             onGo: async () => {
-              try {
-                const answer = await change("recipe.remove", { place: placeArg, name });
-                if (answer && answer.run) go(`/run/${answer.run}`);
-              } catch (error) {
-                flash(refusalText(error));
+              if (!(await startRun("recipe.remove", { place: placeArg, name }))) {
                 asking = null;
                 show();
               }
@@ -362,12 +285,10 @@ export const page = {
       return renderPage();
     };
 
-    const stack = (...children) => el("div", { style: "display:flex;flex-direction:column;gap:14px;min-width:0" }, ...children);
-
     const whereItIs = () => {
       const body = panel("Where it is", {});
       const rows = [];
-      for (const place of ["me", "computer", "other"]) {
+      for (const place of ["computer", "other", "me"]) {
         if (place === "other" && !otherItem) continue;
         if (place === "me" && !meItem && onlySystem) continue;
         const item = place === "me" ? meItem : place === "computer" ? computerItem : otherItem;
@@ -378,17 +299,17 @@ export const page = {
           value = "Not installed";
         } else {
           const parts = [`Version ${item.version}`];
-          if (item.installed_on) parts.push(`installed on ${longDate(item.installed_on)}`);
+          const when = place === "me" ? item.installed_on : installedOn(item, data);
+          if (when) parts.push(`installed on ${day(when)}`);
           if (item.size_bytes) parts.push(bytes(item.size_bytes));
           if (place === "other") parts.push(`active when root ${rootName} is started`);
+          if (place === "computer" && manyRoots) parts.push("active now");
           value = parts.join(" · ");
           const sentences = [];
           if (place !== "me") {
-            const needed = neededBy(at);
+            const needed = neededBy();
             if (needed.length) sentences.push(`Needed by: ${needed.join(", ")}.`);
           }
-          const update = updateOf(at);
-          if (update) sentences.push(`${update.to} is ready.`);
           if (sentences.length) value += `. ${sentences.join(" ")}`;
         }
         rows.push([label, value]);
@@ -402,7 +323,17 @@ export const page = {
       const body = panel("What it may use", {},
         el("p", { class: "dim" }, "What the recipe allows while it runs. The sandbox refuses anything else."));
       const rows = [];
-      rows.push(["Network", needs.network && needs.network.length ? `${endpointsText(needs.network)}. Nothing else.` : "none"]);
+      // A host the newer recipe adds is marked, as the warning above names it.
+      const fresh = [meUpdate, systemUpdate]
+        .flatMap((update) => (update && update.changes) || [])
+        .filter((change) => change.field === "network")
+        .flatMap((change) => namesIn(change.after).filter((each) => !namesIn(change.before).includes(each)));
+      const network = [];
+      (needs.network || []).forEach((each, index) => {
+        if (index) network.push(", ");
+        network.push(fresh.includes(each) ? el("span", { class: "warn" }, endpointText(each)) : endpointText(each));
+      });
+      rows.push(["Network", needs.network && needs.network.length ? [...network, ". Nothing else."] : "none"]);
       if (needs.network_max_bytes) rows.push(["Download", `up to ${bytes(needs.network_max_bytes)}`]);
       if (needs.memory_mib) rows.push(["Memory", `up to ${bytes(needs.memory_mib * 1048576)}`]);
       rows.push(["Disk", needs.storage_max_bytes ? `up to ${bytes(needs.storage_max_bytes)} while it builds` : "the standard limit"]);
@@ -425,16 +356,18 @@ export const page = {
       }
       const buildOnly = (recipe && recipe.build_deps || []).filter((each) => !(recipe.deps || []).includes(each));
       if (buildOnly.length) rows.push(["To build it", shownNames(buildOnly)]);
-      if ((about.keeps || []).length) {
-        rows.push(["It keeps", `its settings in ${about.keeps.join(", ")}. They stay when it is removed.`]);
+      const keeps = listOf(about.keeps);
+      if (keeps.length) {
+        rows.push(["It keeps", `its settings in ${keeps.join(", ")}. They stay when it is removed.`]);
       }
       if (about.license) {
         const proprietary = /^proprietary/i.test(String(about.license));
         rows.push(["Licence", proprietary ? `${about.license} (proprietary, not free software)` : about.license]);
       }
       if (about.homepage) {
-        rows.push(["Home page", el("a", { class: "l", href: about.homepage }, hostOf(about.homepage))]);
+        rows.push(["Home page", homepageLink(about.homepage) || String(about.homepage)]);
       }
+      if (about.details) rows.push(["About", about.details]);
       if (!recipe || (!about.details && !about.homepage && !about.license)) {
         rows.push(["About", "This recipe says nothing about itself yet."]);
       }
@@ -445,17 +378,19 @@ export const page = {
     const shownNames = (names) => (names || [])
       .map((each) => {
         const found = (data.list.recipes || []).find((item) => item.name === each);
-        return found ? shown(found) : each;
+        return found ? titleOf(found) : each;
       })
       .join(", ");
 
     const addsWords = () => {
       const about = (recipe && recipe.about) || {};
-      const adds = about.adds || {};
+      const adds = about.adds && typeof about.adds === "object" ? about.adds : {};
+      const menu = listOf(adds.menu);
+      const programs = listOf(adds.programs);
       const parts = [];
-      if ((adds.menu || []).length) parts.push(`the menu entry ${adds.menu.join(", ")}`);
-      if ((adds.programs || []).length === 1) parts.push(`the program ${adds.programs[0]}`);
-      else if ((adds.programs || []).length > 1) parts.push(`the programs ${adds.programs.join(", ")}`);
+      if (menu.length) parts.push(`the menu entry ${menu.join(", ")}`);
+      if (programs.length === 1) parts.push(`the program ${programs[0]}`);
+      else if (programs.length > 1) parts.push(`the programs ${programs.join(", ")}`);
       return parts.join(" and ");
     };
 
@@ -499,6 +434,8 @@ export const page = {
       const storeState = personState.state; // "none", "downloaded", "built" or "installed" in the person's store
       if (held.length === 1) {
         now = `Installed, version ${held[0].item.version}.`;
+      } else if (held.length > 1 && held.every((each) => each.item.version === held[0].item.version)) {
+        now = `Installed, version ${held[0].item.version}.`;
       } else if (held.length > 1) {
         now = `Installed in ${held.length} places: ${held.map((each) => `${placeLabel(each.place).toLowerCase()} ${each.item.version}`).join(", ")}.`;
       } else if (storeState === "downloaded") {
@@ -528,7 +465,7 @@ export const page = {
         } else if (each.place === "computer") {
           words += ` The change is written into this computer's system and is active at once.`;
         }
-        body.append(el("p", {}, el("strong", {}, words)));
+        body.append(el("p", {}, words));
       }
       if (meItem && (meItem.hidden || []).length) {
         body.append(el("p", { class: "warn" },
@@ -536,7 +473,7 @@ export const page = {
       }
       for (const each of held) {
         if (each.place === "me" || each.item.release) continue;
-        const needed = neededBy(each.place === "booted" ? (manyRoots ? "booted" : "computer") : each.place);
+        const needed = neededBy();
         if (needed.length) {
           body.append(el("p", { class: "dim" },
             `Needed by ${needed.join(", ")}, so it cannot be removed while they are installed. Remove those first.`));
@@ -587,11 +524,11 @@ export const page = {
     const recipePanel = () => {
       const origin = originOf(recipe && recipe.source);
       const baseName = recipe && recipe.path ? String(recipe.path).split("/").pop() : "";
-      const head = el("div", { class: "row" },
-        el("h2", {}, "The recipe"),
-        baseName ? el("span", { class: "m" }, baseName) : "",
-        origin ? el("span", { class: "dim" }, `from ${originShown(origin)}`) : "",
-        el("span", { class: "sp" }),
+      const head = el("div", { class: "row", style: "flex-wrap:nowrap;align-items:flex-start" },
+        el("div", { class: "row", style: "flex:1 1 auto;min-width:0" },
+          el("h2", {}, "The recipe"),
+          baseName ? el("span", { class: "m" }, baseName) : "",
+          origin ? el("span", { class: "dim" }, `from ${originName(origin)}`) : ""),
         button("Read it", { onPress: readRecipe }));
       return el("section", { class: "panel" }, head,
         el("div", { class: "row" },
@@ -625,7 +562,7 @@ export const page = {
       }
       const installSteps = addsWords();
       const installSentence = `${installSteps ? `Adds ${installSteps}.` : "Puts its files in place."}${(recipe.about && recipe.about.after_install === "restart") ? " The computer must be restarted afterwards." : (recipe.about && recipe.about.after_install === "log-in-again") ? " You must log in again afterwards." : ""}`;
-      const removable = held.length && !held[0].item.release && (held[0].place === "me" || !neededBy(systemPlace).length);
+      const removable = held.length && !held[0].item.release && (held[0].place === "me" || !neededBy().length);
       rows.push(stepRow("Install",
         `${installSentence}${held.length ? ` Holds ${bytes(held[0].item.size_bytes || 0)} on disk.` : ""}${note("install")}`,
         [button("Install", { onPress: () => runStep(stepPlace, "install") }),
@@ -654,7 +591,7 @@ export const page = {
       const origin = originOf(recipe && recipe.source);
       return panel("The recipe", {},
         codeProblem ? el("p", {}, codeProblem) : "",
-        el("p", { class: "dim" }, origin ? `From ${originShown(origin)}. ` : "",
+        el("p", { class: "dim" }, origin ? `From ${originName(origin)}. ` : "",
           "This is the file Recipe runs for it. You can read it here; it cannot be changed from this window."),
         el("pre", { class: "code", tabindex: "0", "aria-label": "The recipe" }, code || ""),
         el("div", { class: "row" }, button("Close", { onPress: () => { code = null; codeProblem = ""; show(); } })));
@@ -664,9 +601,9 @@ export const page = {
       const origin = originOf(recipe.source);
       const line = [`Version ${recipe.version} in the recipe`];
       if (recipe.about && recipe.about.category) line.push(categoryTitle(recipe.about.category));
-      if (origin) line.push(`from ${originShown(origin)}`);
+      if (origin) line.push(`from ${originName(origin)}`);
       const prose = el("div", { style: "flex: 1 1 360px" },
-        el("h1", {}, shown(recipe)),
+        el("h1", {}, titleOf(recipe)),
         el("p", {}, recipe.description || ""),
         el("p", { class: "dim" }, line.join(" · ")));
       if (recipe.about && /^proprietary/i.test(String(recipe.about.license || ""))) {
@@ -714,30 +651,35 @@ export const page = {
 
       for (const each of held) {
         if (each.item.release) continue;
-        const blockers = each.place === "me" ? [] : neededBy(manyRoots ? "other" : "computer");
+        const blockers = each.place === "me" ? [] : neededBy();
         if (blockers.length) continue;
         const where = each.place === "me" ? "for me" : each.place === "other" ? "in the other root" : "for everyone";
         actions.append(button(`Remove${held.length > 1 ? ` ${where}` : "…"}`, {
-          onPress: () => {
-            asking = { place: each.place, version: each.item.version };
+          onPress: async () => {
+            asking = { place: each.place, version: each.item.version, admin: each.place === "me" ? "" : await adminLine() };
             show();
           },
         }));
       }
       if (!held.length && recipe.state && recipe.state !== "none") {
-        actions.append(button("Remove", { onPress: () => runCleanup("") }));
+        actions.append(button("Remove", {
+          onPress: () => {
+            asking = { cleanup: true };
+            show();
+          },
+        }));
       }
 
       let note = free.length && available ? "Install starts at once" : "Update starts at once";
       if (!available && !held.length) note = "Not available on this system";
       else if (held.length && !held.some((each) => updateOf(each.place))) note = "Installed";
 
-      const column = el("div", { class: "col", style: "width:auto;align-items:flex-end" },
+      const column = el("div", { class: "side" },
         actions,
         el("span", { class: "dim" }, note));
 
       return el("div", { class: "hd", style: "align-items:flex-start;gap:16px" },
-        el("span", { class: "tile big", "aria-hidden": "true" }, shown(recipe).slice(0, 1).toLowerCase()),
+        el("span", { class: "tile big", "aria-hidden": "true" }, titleOf(recipe).slice(0, 1).toLowerCase()),
         prose,
         column);
     };
@@ -756,17 +698,14 @@ export const page = {
 
       for (const each of held) {
         const update = updateOf(each.place);
-        if (!update || !Array.isArray(update.changes)) continue;
+        if (!update) continue;
         const words = changesWords(update);
         root.append(el("p", { class: words === sameAsBefore ? "dim" : "warn" }, words));
       }
 
-      if (recipe.about && recipe.about.details) root.append(el("p", {}, recipe.about.details));
-
-      root.append(statePanel());
-      root.append(whereItIs());
-      root.append(el("div", { class: "wide" }, whatItMayUse(), whatComesWithIt()));
-      root.append(recipePanel());
+      root.append(el("div", { class: "wide" },
+        stack(statePanel(), whereItIs(), whatItMayUse()),
+        stack(whatComesWithIt(), recipePanel())));
       if (openSteps) root.append(stepsPanel());
       const shownCode = codePanel();
       if (shownCode) root.append(shownCode);
@@ -776,6 +715,13 @@ export const page = {
     // Installed software outlives its recipe: what its receipt says, and Remove.
     const receipt = () => {
       const root = stack();
+      if (!held.length) {
+        root.append(el("a", { class: "back", href: "#/browse" }, "‹ All software"));
+        root.append(panel(`There is no program called ${name}`, { tone: "wrong" },
+          el("p", {}, "No recipe has this name, and nothing installed has it. Browse lists what there is."),
+          el("a", { class: "b", href: "#/browse" }, "Browse the catalog")));
+        return root;
+      }
       root.append(el("a", { class: "back", href: "#/installed" }, "‹ Installed"));
       root.append(el("div", { class: "hd", style: "align-items:flex-start;gap:16px" },
         el("span", { class: "tile big", "aria-hidden": "true" }, name.slice(0, 1).toLowerCase()),
@@ -789,10 +735,10 @@ export const page = {
         if (each.item.release) continue;
         const body = panel(held.length > 1 ? `What its receipt says (${placeLabel(each.place).toLowerCase()})` : "What its receipt says", {});
         const rows = [["Name", each.item.name], ["Version", each.item.version]];
-        if (each.item.installed_on) rows.push(["Installed on", longDate(each.item.installed_on)]);
+        if (each.item.installed_on) rows.push(["Installed on", day(each.item.installed_on)]);
         if (each.item.size_bytes) rows.push(["Size", bytes(each.item.size_bytes)]);
         rows.push(["It came from", each.item.source
-          ? `The source ${originShown(originOf(each.item.source)) || each.item.source}${each.item.commit ? `, at commit ${each.item.commit}` : ""}`
+          ? `The source ${originName(originOf(each.item.source)) || each.item.source}${each.item.commit ? `, at commit ${each.item.commit}` : ""}`
           : "The receipt names no source: Recipe records one only for a recipe fetched from a remote source."]);
         if (each.item.recipe) rows.push(["Its recipe file", each.item.recipe]);
         body.append(facts(rows));
@@ -803,8 +749,8 @@ export const page = {
       for (const each of held) {
         if (each.item.release) continue;
         actions.append(button("Remove…", {
-          onPress: () => {
-            asking = { place: each.place, version: each.item.version };
+          onPress: async () => {
+            asking = { place: each.place, version: each.item.version, admin: each.place === "me" ? "" : await adminLine() };
             show();
           },
         }));
@@ -813,15 +759,8 @@ export const page = {
       return root;
     };
 
-    const unavailableLine = (each) => {
-      let why = String(each.not_runnable_reason || "");
-      const anyway = why.indexOf(" To install it anyway:");
-      if (anyway >= 0) why = why.slice(0, anyway);
-      return why.split("\n")[0].trim();
-    };
-
     // One element holds the page: drawing it again keeps the handlers working.
-    const host = el("div", { style: "display:flex;flex-direction:column;gap:14px;min-width:0" });
+    const host = stack();
     const show = () => {
       host.replaceChildren(render());
     };
@@ -829,7 +768,17 @@ export const page = {
     return host;
   },
 
-  leave() {},
+  // A question that is open is not taken away by a read of the page's own.
+  holds() {
+    return asking !== null;
+  },
+
+  leave() {
+    asking = null;
+  },
+
+  // Nothing of one person is left for the next.
+  forget: forgetView,
 };
 
 function timeWords(seconds) {
@@ -868,6 +817,7 @@ function changeWords(change) {
   const added = after.filter((each) => !before.includes(each));
   const removed = before.filter((each) => !after.includes(each));
   const stays = before.filter((each) => after.includes(each));
+  if (network && added.length && !removed.length) return `it may now also reach ${format(added)}.`;
   if (added.length) parts.push(`New: ${format(added)}.`);
   if (removed.length) parts.push(`No longer: ${format(removed)}.`);
   if (stays.length) parts.push(`As before: ${format(stays)}.`);

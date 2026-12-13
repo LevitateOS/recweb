@@ -65,7 +65,9 @@ recweb --dev --bind 127.0.0.1:9090
 It must not run as root, with or without `--dev`. HTTPS is used on every
 address except loopback. The certificate is `/var/lib/recweb/server.crt` and
 `server.key`; without one, recweb makes one for the host name and its
-addresses, valid for two years, and makes it again when it has expired. Plain
+addresses, valid for two years. It looks at it when it starts: one it made
+itself is made again when less than a week is left or when it cannot be read;
+one that an administrator put there is never replaced, only reported. Plain
 HTTP on the TLS port answers with a redirect.
 
 `--idle-exit-secs N` ends it after N seconds with nobody signed in and no open
@@ -92,6 +94,17 @@ not be root. These name the stand-in programs and facts; only with `--dev`:
 | `RECWEB_RECUPDATE_STATE` | where `available.json` is |
 | `RECWEB_RELEASE_FILE` | the release file the system was built from |
 | `RECWEB_RUNS` | where root's runs live in development |
+
+To open it from a checkout, on a computer where recweb is not installed, with
+the real Recipe and your own software (this is the superproject's folder):
+
+```sh
+cargo build -p recweb -p levitate-recipe && RECWEB_RECIPE=$PWD/target/debug/recipe target/debug/recweb --dev --bind 127.0.0.1:9090
+```
+
+It prints the address to open. Without `RECWEB_ADMIN_HELPER`, turning on
+administrator access there starts root's helper as you, so that nothing for
+the whole system can be changed.
 
 The stand-ins are `tools/gui/recipe/fixtures/recipe`, `tools/gui/recab/fixtures/recab`
 (and its `root-helper` and `reboot`) and `tools/gui/updater/fixtures/recupdate`.

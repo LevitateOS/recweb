@@ -1,17 +1,17 @@
 //! One HTTP request and one answer: just enough of HTTP/1.1 for one page and
 //! its API. One request per connection, no pipelining, no chunked bodies.
 
+use super::Transport;
 use crate::wire::Failure;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
-/// The longest request line, header line and header block accepted.
+/// The longest request line and block of headers accepted.
 const MAX_LINE: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
-const MAX_HEADERS: usize = 100;
 /// The largest request body accepted: an operation's arguments and no more.
-const MAX_BODY: usize = 1024 * 1024;
+const MAX_BODY: usize = 128 * 1024;
 
 /// What the page asked for.
 pub struct Request {
@@ -63,19 +63,41 @@ fn bad(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
 
-/// Read one request. `None` when the other end closed before saying anything.
-pub fn read_request<R: Read>(stream: &mut R) -> io::Result<Option<Request>> {
-    let mut reader = BufReader::new(stream);
-
+/// Read one line of at most `limit` bytes, without its end. What is longer is
+/// refused after that many, not after all of it. None at the end of the input.
+fn read_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<String>> {
     let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line)? == 0 {
+    reader.take(limit as u64).read_until(b'\n', &mut line)?;
+    if line.is_empty() && limit > 0 {
         return Ok(None);
     }
-    if line.len() > MAX_LINE {
-        return Err(bad("the request line is too long"));
+    if line.pop() != Some(b'\n') {
+        return Err(bad(if line.len() + 1 >= limit {
+            "the request line or the headers are too long"
+        } else {
+            "the request ended inside its headers"
+        }));
     }
-    let request_line = String::from_utf8_lossy(&line);
-    let request_line = request_line.trim_end_matches(['\r', '\n']);
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    if line.iter().any(|byte| byte.is_ascii_control() && *byte != b'\t') {
+        return Err(bad("a control character in the request"));
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+}
+
+/// Read one request, within the time the connection has for it. `None` when
+/// the other end closed before saying anything.
+pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
+    let mut reader = BufReader::new(conn);
+
+    let Some(request_line) = read_line(&mut reader, MAX_LINE)? else {
+        return Ok(None);
+    };
+    if request_line.contains('\t') {
+        return Err(bad("a control character in the request"));
+    }
     let mut parts = request_line.split(' ');
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
@@ -94,50 +116,50 @@ pub fn read_request<R: Read>(stream: &mut R) -> io::Result<Option<Request>> {
     let query = parse_query(raw_query);
 
     let mut headers = HashMap::new();
-    let mut used = 0;
+    let mut left = MAX_HEADER_BYTES;
     loop {
-        let mut line = Vec::new();
-        let n = reader.read_until(b'\n', &mut line)?;
-        if n == 0 {
+        let Some(line) = read_line(&mut reader, left)? else {
             return Err(bad("the request ended inside its headers"));
-        }
-        used += n;
-        if used > MAX_HEADER_BYTES {
-            return Err(bad("the headers are too long"));
-        }
-        let text = String::from_utf8_lossy(&line);
-        let text = text.trim_end_matches(['\r', '\n']);
-        if text.is_empty() {
+        };
+        if line.is_empty() {
             break;
         }
-        let Some((name, value)) = text.split_once(':') else {
+        left = left.saturating_sub(line.len() + 1);
+        let Some((name, value)) = line.split_once(':') else {
             return Err(bad("unreadable header"));
         };
-        let name = name.trim();
-        if name.is_empty() {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+        {
             return Err(bad("unreadable header"));
         }
-        if headers.len() >= MAX_HEADERS {
-            return Err(bad("too many headers"));
+        let name = name.to_ascii_lowercase();
+        let single = matches!(name.as_str(), "host" | "origin" | "content-length");
+        if headers.insert(name, value.trim().to_string()).is_some() && single {
+            return Err(bad("a header that may come once came twice"));
         }
-        headers.insert(name.to_ascii_lowercase(), value.trim().to_string());
     }
 
     if headers.contains_key("transfer-encoding") {
         return Err(bad("chunked request bodies are not accepted"));
     }
-    let content_length = match headers.get("content-length") {
-        Some(value) => value
+    let length = match headers.get("content-length") {
+        Some(value) if value.bytes().all(|byte| byte.is_ascii_digit()) => value
             .parse::<usize>()
             .map_err(|_| bad("unreadable Content-Length"))?,
+        Some(_) => return Err(bad("unreadable Content-Length")),
         None => 0,
     };
-    if content_length > MAX_BODY {
+    if length > MAX_BODY {
         return Err(bad("the request body is too large"));
     }
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body)?;
+    reader.get_mut().expect_body();
+    let mut body = Vec::new();
+    reader.take(length as u64).read_to_end(&mut body)?;
+    if body.len() < length {
+        return Err(bad("the request ended inside its body"));
     }
 
     Ok(Some(Request {
@@ -278,18 +300,27 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Write one answer. `no_store` is for `/api`, where nothing may be kept.
-pub fn write_reply<W: Write>(stream: &mut W, reply: &Reply, no_store: bool) -> io::Result<()> {
+/// The headers every answer carries. `no_store` is for `/api`, where nothing
+/// may be kept.
+pub fn common_headers(no_store: bool) -> String {
+    format!(
+        "Content-Security-Policy: {CONTENT_SECURITY_POLICY}\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
+         Cache-Control: {}\r\nConnection: close\r\n",
+        if no_store { "no-store" } else { "no-cache" }
+    )
+}
+
+/// Write one answer.
+pub fn write_reply(conn: &mut Transport, reply: &Reply, no_store: bool) -> io::Result<()> {
+    conn.expect_reply();
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-         Content-Security-Policy: {}\r\nX-Content-Type-Options: nosniff\r\n\
-         Referrer-Policy: no-referrer\r\nCache-Control: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}",
         reply.status,
         reason(reply.status),
         reply.content_type,
         reply.body.len(),
-        CONTENT_SECURITY_POLICY,
-        if no_store { "no-store" } else { "no-cache" },
+        common_headers(no_store),
     );
     for (name, value) in &reply.headers {
         head.push_str(name);
@@ -298,7 +329,7 @@ pub fn write_reply<W: Write>(stream: &mut W, reply: &Reply, no_store: bool) -> i
         head.push_str("\r\n");
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(&reply.body)?;
-    stream.flush()
+    conn.write_all(head.as_bytes())?;
+    conn.write_all(&reply.body)?;
+    conn.flush()
 }

@@ -4,8 +4,15 @@
 import { el } from "./dom.js";
 import { button, facts, panel } from "./panel.js";
 
-export function before({ title, lead, happens, command, go, onGo, onCancel } = {}) {
+export function before({ title, happens, command, go, onGo, onCancel } = {}) {
   const page = document.createDocumentFragment();
+  const heading = el("h1", { tabindex: "-1" }, title || "");
+  // The press that brought the question is gone; the question's own heading
+  // takes the focus once the page holds it, and the screen reader reads it.
+  setTimeout(() => {
+    const kept = document.activeElement;
+    if (heading.isConnected && (!kept || kept === document.body || !kept.isConnected)) heading.focus({ preventScroll: true });
+  }, 0);
 
   page.append(
     el(
@@ -14,8 +21,8 @@ export function before({ title, lead, happens, command, go, onGo, onCancel } = {
       el(
         "div",
         {},
-        el("h1", {}, title || ""),
-        el("p", {}, lead || "Nothing has started. This is what will happen if you go on."),
+        heading,
+        el("p", {}, "Nothing has started. This is what will happen if you go on."),
       ),
     ),
   );
@@ -29,15 +36,17 @@ export function before({ title, lead, happens, command, go, onGo, onCancel } = {
   }
 
   if (command) {
-    const shown = Array.isArray(command) ? command.join(" ") : String(command);
+    const text = Array.isArray(command) ? command.join(" ") : String(command);
+    // What these run as root, said the way a person would type it.
+    const shown = /^(recab|recupdate|recipe --system|systemctl|reboot)\b/.test(text) ? `sudo ${text}` : text;
     page.append(panel("The command that runs", {}, facts([["Command", el("span", { class: "m" }, shown)]])));
   }
 
   page.append(
     el(
       "div",
-      { class: "row", style: "justify-content:flex-end" },
-      button("Cancel", { onPress: onCancel || (() => history.back()) }),
+      { class: "row foot" },
+      button("Cancel", { onPress: onCancel }),
       button(go || "Go on", { main: true, onPress: onGo }),
     ),
   );

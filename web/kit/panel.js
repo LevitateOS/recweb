@@ -2,6 +2,37 @@
 
 import { add, el } from "./dom.js";
 
+// The column a page is stacked in.
+export function stack(...children) {
+  return el("div", { class: "stack" }, ...children);
+}
+
+// A page's top: its title, a line (or any element) under it, and its buttons.
+export function head(title, detail, actions) {
+  const left = el("div", {}, el("h1", {}, title));
+  if (typeof detail === "string" && detail) left.append(el("p", {}, detail));
+  else if (detail) left.append(detail);
+  const node = el("div", { class: "hd" }, left);
+  if (actions && actions.length) node.append(el("div", { class: "row" }, ...actions));
+  return node;
+}
+
+// A sentence; `tone` is "dim" or "warn".
+export function say(text, tone) {
+  return el("p", tone ? { class: tone } : {}, ...(Array.isArray(text) ? text : [text]));
+}
+
+// A drop-down of [value, words] pairs.
+export function select(options, value, onPick, label, grow = false) {
+  const node = el(
+    "select",
+    { class: grow ? "f grow" : "f", "aria-label": label, onchange: () => onPick(node.value) },
+    ...options.map(([key, words]) => el("option", { value: key }, words)),
+  );
+  node.value = value;
+  return node;
+}
+
 // tone is "plain", "on", "open", "ready" or "wrong".
 export function panel(title, { tone } = {}, ...children) {
   const node = el("section", { class: "panel" + (tone && tone !== "plain" ? ` ${tone}` : "") });
@@ -14,16 +45,32 @@ export function panel(title, { tone } = {}, ...children) {
 export function facts(rows) {
   const list = el("dl", { class: "facts" });
   for (const [name, value] of rows || []) {
-    list.append(el("dt", {}, name), el("dd", {}, value));
+    list.append(el("dt", {}, name), el("dd", {}, ...(Array.isArray(value) ? value : [value])));
   }
   return list;
 }
 
 // button("Update all", { main: true, off: false, onPress })
+// A press that starts something returns a promise: the button is off from the
+// press until the answer, so a second press starts nothing.
 export function button(text, { main, off, onPress } = {}) {
   const node = el("button", { class: "b" + (main ? " p" : ""), type: "button" }, text);
   if (off) node.disabled = true;
-  if (onPress) node.addEventListener("click", onPress);
+  if (onPress) {
+    node.addEventListener("click", async (event) => {
+      if (node.disabled || node.getAttribute("aria-disabled") === "true") return;
+      const result = onPress(event);
+      if (!result || typeof result.then !== "function") return;
+      // Waiting is said by aria-disabled, not disabled: a disabled button
+      // drops the keyboard's place on the page.
+      node.setAttribute("aria-disabled", "true");
+      try {
+        await result;
+      } finally {
+        node.removeAttribute("aria-disabled");
+      }
+    });
+  }
   return node;
 }
 
@@ -33,6 +80,7 @@ const TITLES = {
   "needs-admin": "Administrator access is needed",
   refused: "It was refused",
   cancelled: "Nothing was started",
+  "signed-out": "Your session has ended",
   gone: "The server did not answer",
   "bad-request": "The request was not understood",
 };

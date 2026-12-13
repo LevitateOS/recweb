@@ -8,7 +8,6 @@ use crate::session::{self, Link, Spawn, StartError};
 use crate::wire::{Failure, FailureKind};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,29 +17,16 @@ const AT_ONCE: usize = 10;
 /// How long a refusal takes to be told.
 const SLOW: Duration = Duration::from_secs(2);
 
-/// The attempt counters: one per account at a time, ten in all.
-pub struct Limits {
-    running: AtomicUsize,
-    accounts: Mutex<HashSet<String>>,
-}
+/// The accounts being tried: each once at a time, and ten in all.
+#[derive(Default)]
+pub struct Limits(Mutex<HashSet<String>>);
 
 impl Limits {
-    pub fn new() -> Limits {
-        Limits {
-            running: AtomicUsize::new(0),
-            accounts: Mutex::new(HashSet::new()),
-        }
-    }
-
     fn enter(&self, user: &str) -> Option<Trying<'_>> {
-        if self.running.load(Ordering::SeqCst) >= AT_ONCE {
+        let mut accounts = self.0.lock().ok()?;
+        if accounts.len() >= AT_ONCE || !accounts.insert(user.to_string()) {
             return None;
         }
-        let mut accounts = self.accounts.lock().ok()?;
-        if !accounts.insert(user.to_string()) {
-            return None;
-        }
-        self.running.fetch_add(1, Ordering::SeqCst);
         Some(Trying {
             limits: self,
             user: user.to_string(),
@@ -55,8 +41,7 @@ struct Trying<'a> {
 
 impl Drop for Trying<'_> {
     fn drop(&mut self) {
-        self.limits.running.fetch_sub(1, Ordering::SeqCst);
-        if let Ok(mut accounts) = self.limits.accounts.lock() {
+        if let Ok(mut accounts) = self.limits.0.lock() {
             accounts.remove(&self.user);
         }
     }
@@ -72,6 +57,10 @@ fn valid_name(user: &str) -> bool {
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
 }
+
+/// What is logged for a name that is not known to be an account: people type
+/// their password there.
+const UNKNOWN: &str = "?";
 
 fn log(peer: &str, user: &str, result: &str) {
     eprintln!("recweb sign-in: address={peer} account={user} result={result}");
@@ -93,14 +82,14 @@ pub fn attempt(
         ));
     }
     if !valid_name(user) {
-        log(peer, "?", "unreadable account name");
+        log(peer, UNKNOWN, "unreadable account name");
         return Err(Failure::new(
             FailureKind::BadPassword,
             "The account name and password do not match.",
         ));
     }
     let Some(_trying) = app.limits.enter(user) else {
-        log(peer, user, "already being tried");
+        log(peer, UNKNOWN, "already being tried");
         return Err(Failure::new(
             FailureKind::NotAllowed,
             "A sign-in for that account is already being tried, or too many are being tried at \
@@ -109,13 +98,48 @@ pub fn attempt(
     };
 
     let started = Instant::now();
-    let spawn = Spawn {
+    let link = match become_person(user, password) {
+        Ok(link) => link,
+        Err(refused) => {
+            thread::sleep(SLOW.saturating_sub(started.elapsed()));
+            log(peer, if refused.known { user } else { UNKNOWN }, refused.result);
+            return Err(refused.failure);
+        }
+    };
+    let session = start_session(app, user.to_string(), link).map_err(|error| {
+        Failure::new(
+            FailureKind::Failed,
+            format!("A session could not be made: {error}"),
+        )
+    })?;
+    log(peer, user, "ok");
+    Ok(session)
+}
+
+/// A refusal: what the page is told, what is logged, and whether `su` knew the
+/// account.
+struct Refused {
+    failure: Failure,
+    result: &'static str,
+    known: bool,
+}
+
+/// Start a helper as this person, through `su`.
+fn become_person(user: &str, password: &str) -> Result<Link, Refused> {
+    if !session::one_password(password) {
+        return Err(Refused {
+            failure: no_match(),
+            result: "unreadable password",
+            known: false,
+        });
+    }
+    let link = Link::start(Spawn {
         program: su_program(),
         args: vec![
             "-s".to_string(),
             "/bin/sh".to_string(),
             "-c".to_string(),
-            format!("exec {} session", quote(&current_exe()?)),
+            format!("exec {} session", quote(crate::program())),
             "--".to_string(),
             user.to_string(),
         ],
@@ -123,50 +147,35 @@ pub fn attempt(
         prompt: Some("Password: ".to_string()),
         secret: Some(password.to_string()),
         hello_before_prompt: false,
-    };
-    let link = match Link::start(spawn) {
-        Ok(link) => link,
-        Err(error) => {
-            let (failure, result) = refusal(error);
-            let left = SLOW.saturating_sub(started.elapsed());
-            if !left.is_zero() {
-                thread::sleep(left);
-            }
-            log(peer, user, result);
-            return Err(failure);
-        }
-    };
+    })
+    .map_err(refusal)?;
 
-    let hello = link.hello().clone();
+    let hello = link.hello();
     if hello.uid == 0 || hello.root || hello.user != user {
         link.close();
-        let left = SLOW.saturating_sub(started.elapsed());
-        if !left.is_zero() {
-            thread::sleep(left);
-        }
-        log(peer, user, "the helper did not run as that account");
-        return Err(Failure::new(
-            FailureKind::NotAllowed,
-            "The sign-in did not become that account, so it was ended.",
-        ));
+        return Err(Refused {
+            failure: Failure::new(
+                FailureKind::NotAllowed,
+                "The sign-in did not become that account, so it was ended.",
+            ),
+            result: "the helper did not run as that account",
+            known: true,
+        });
     }
+    Ok(link)
+}
 
-    let token = session::random_hex(32).map_err(|error| {
-        link.close();
-        Failure::new(
-            FailureKind::Failed,
-            format!("A session could not be made: {error}"),
-        )
-    })?;
+/// List a session for a helper that said who it is.
+fn start_session(app: &App, user: String, link: Link) -> std::io::Result<Arc<Session>> {
+    let token = session::random_hex(32).inspect_err(|_| link.close())?;
     let session = Arc::new(Session {
         token,
-        user: user.to_string(),
+        user,
         link: Arc::new(link),
         started: Instant::now(),
-        admin: Arc::new(Mutex::new(None)),
+        admin: Mutex::new(None),
     });
     app.insert(session.clone());
-    log(peer, user, "ok");
     Ok(session)
 }
 
@@ -179,7 +188,7 @@ pub fn dev_session(app: &Arc<App>) -> anyhow::Result<Arc<Session>> {
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| uid.to_string());
     let link = Link::start(Spawn {
-        program: current_exe().map_err(|failure| anyhow::anyhow!("{}", failure.text))?,
+        program: crate::program().to_path_buf(),
         args: vec!["session".to_string(), "--dev".to_string()],
         env: vec![],
         prompt: None,
@@ -197,15 +206,7 @@ pub fn dev_session(app: &Arc<App>) -> anyhow::Result<Arc<Session>> {
         link.close();
         anyhow::bail!("recweb session --dev did not run as {user}");
     }
-    let session = Arc::new(Session {
-        token: session::random_hex(32)?,
-        user,
-        link: Arc::new(link),
-        started: Instant::now(),
-        admin: Arc::new(Mutex::new(None)),
-    });
-    app.insert(session.clone());
-    Ok(session)
+    Ok(start_session(app, user, link)?)
 }
 
 /// `su`, wherever this system keeps it, as the plan's line names it.
@@ -217,15 +218,6 @@ fn su_program() -> PathBuf {
         }
     }
     PathBuf::from("su")
-}
-
-fn current_exe() -> Result<PathBuf, Failure> {
-    std::env::current_exe().map_err(|error| {
-        Failure::new(
-            FailureKind::Failed,
-            format!("Could not find this program: {error}"),
-        )
-    })
 }
 
 /// One word for `/bin/sh -c`.
@@ -243,89 +235,93 @@ fn words(line: &str) -> String {
         .to_string()
 }
 
+fn no_match() -> Failure {
+    Failure::new(
+        FailureKind::BadPassword,
+        "The account name and password do not match.",
+    )
+}
+
 /// What `su`'s refusal means, in the few cases the table in PLAN.md 2 names.
-fn refusal(error: StartError) -> (Failure, &'static str) {
-    let generic = || {
-        Failure::new(
-            FailureKind::BadPassword,
-            "The account name and password do not match.",
-        )
-    };
-    match error {
-        StartError::Io(text) => (Failure::new(FailureKind::Failed, text), "could not start su"),
+fn refusal(error: StartError) -> Refused {
+    let not_allowed = |text: &str| Failure::new(FailureKind::NotAllowed, text);
+    let (failure, result, known) = match error {
+        StartError::Io(text) => (
+            Failure::new(FailureKind::Failed, text),
+            "could not start su",
+            false,
+        ),
         StartError::NoPassword => (
-            Failure::new(
-                FailureKind::NotAllowed,
+            not_allowed(
                 "That account has no password set, so it cannot sign in here. Ask an \
                  administrator to set one, then try again.",
             ),
             "no password set",
+            true,
         ),
         StartError::NoAnswer { said } => (
-            Failure::new(
-                FailureKind::NotAllowed,
-                if said.is_empty() {
-                    "The sign-in gave no answer. Try again, or use SSH.".to_string()
-                } else {
-                    said.join(" ")
-                },
-            ),
+            if said.is_empty() {
+                not_allowed("The sign-in gave no answer. Try again, or use SSH.")
+            } else {
+                not_allowed(&said.join(" "))
+            },
             "no answer",
+            false,
         ),
         StartError::Refused { said, code } => {
             let all = said.join("\n");
             let last = said
                 .iter()
                 .rev()
-                .map(String::as_str)
-                .map(words)
+                .map(|line| words(line))
                 .find(|line| !line.is_empty())
                 .unwrap_or_default();
-            if all.contains("does not exist") {
-                (generic(), "unknown account")
-            } else if all.contains("Authentication failure")
-                || all.contains("incorrect password")
-                || all.contains("Login incorrect")
-            {
-                (generic(), "wrong password")
+            // As util-linux, shadow, BusyBox and PAM say it.
+            let unknown = [
+                "does not exist",
+                "No passwd entry",
+                "Unknown id",
+                "unknown user",
+                "User not known",
+            ];
+            if unknown.iter().any(|words| all.contains(words)) {
+                (no_match(), "unknown account", false)
             } else if all.contains("required to change") || all.contains("password expired") {
                 (
-                    Failure::new(
-                        FailureKind::NotAllowed,
+                    not_allowed(
                         "This account must change its password before it can sign in here. \
                          Change it over SSH, then try again.",
                     ),
                     "password expired",
+                    true,
                 )
-            } else if all.contains("not available") || all.contains("nologin") {
+            } else if all.contains("Authentication failure")
+                || all.contains("incorrect password")
+                || all.contains("Login incorrect")
+            {
+                (no_match(), "wrong password", true)
+            } else if all.contains("restricted shell") {
                 (
-                    Failure::new(
-                        FailureKind::NotAllowed,
-                        if last.is_empty() {
-                            "This account's shell does not let it sign in here.".to_string()
-                        } else {
-                            last
-                        },
-                    ),
+                    not_allowed("This account's shell does not let it sign in here."),
                     "shell refuses",
+                    true,
                 )
+            } else if !last.is_empty() {
+                (not_allowed(&last), "refused", true)
             } else {
-                (
-                    Failure::new(
-                        FailureKind::NotAllowed,
-                        if last.is_empty() {
-                            format!(
-                                "The system did not let that account sign in{}.",
-                                code.map(|code| format!(" (su ended with {code})"))
-                                    .unwrap_or_default()
-                            )
-                        } else {
-                            last
-                        },
-                    ),
-                    "refused",
-                )
+                let code = code.map(|code| format!(" (su ended with {code})"));
+                let text = format!(
+                    "The system did not let that account sign in{}.",
+                    code.unwrap_or_default()
+                );
+                // Without a word from `su`, the name may be anything.
+                (not_allowed(&text), "refused", false)
             }
         }
+    };
+    Refused {
+        failure,
+        result,
+        known,
     }
 }

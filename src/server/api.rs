@@ -5,8 +5,10 @@
 use super::{assets, http, signin, sockets, status_for, App, Session, Transport};
 use crate::ops;
 use crate::wire::{Failure, FailureKind, Pushed};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{self, Write};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,6 +30,17 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
             ),
             no_store,
         );
+    }
+
+    // Before anything else is looked at: a GET that changes something would
+    // need no `Origin`.
+    if let Some(method) = method_of(&req.path).filter(|method| *method != req.method) {
+        let failure = Failure::new(
+            FailureKind::BadRequest,
+            format!("This is asked for with {method}."),
+        );
+        let reply = http::Reply::failure(405, &failure).header("Allow", method);
+        return http::write_reply(conn, &reply, no_store);
     }
 
     if (req.method == "POST" || req.is_websocket()) && !same_origin(req, app.secure) {
@@ -56,13 +69,10 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
         }
     }
 
-    let asset = assets::find(&req.path);
-    let is_root = req.path == "/" || req.path == "/index.html";
-    let public = !app.dev
-        && (is_root
-            || asset.is_some()
-            || req.path == "/api/hello"
-            || req.path == "/api/sign-in");
+    let path = if req.path == "/" { assets::INDEX } else { &req.path };
+    let asset = assets::find(path);
+    let public =
+        !app.dev && (asset.is_some() || matches!(path, "/api/hello" | "/api/sign-in"));
     if !public && session.is_none() {
         let (status, failure) = if app.dev {
             (
@@ -82,10 +92,8 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
     }
 
     if let Some(session) = &session {
-        session.touch(
-            req.header("x-recweb-auto") == Some("1"),
-            req.path.ends_with("/follow"),
-        );
+        let by_person = req.header("x-recweb-auto") != Some("1") && !path.ends_with("/follow");
+        session.touch(by_person);
     }
 
     // A WebSocket is not answered through `Reply`.
@@ -93,7 +101,7 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
         let Some(session) = session else {
             return fail(conn, 401, signed_out(), no_store);
         };
-        if req.method != "GET" || !req.is_websocket() {
+        if !req.is_websocket() {
             return fail(
                 conn,
                 400,
@@ -106,32 +114,22 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
 
     // Following a run writes its lines as they come, so it does not go
     // through a `Reply` either.
-    if req.method == "GET" && req.path.ends_with("/follow") {
-        if let Some((id, "follow")) = run_path(&req.path) {
-            let Some(session) = session else {
-                return fail(conn, 401, signed_out(), no_store);
-            };
-            let from = req
-                .query_arg("from")
-                .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or(0);
-            return stream_follow(conn, &session, &id, from);
-        }
+    if let Some((id, "follow")) = run_path(path) {
+        let Some(session) = session else {
+            return fail(conn, 401, signed_out(), no_store);
+        };
+        let from = req
+            .query_arg("from")
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        return stream_follow(conn, &session, &id, from);
     }
 
-    let mut reply = match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") | ("GET", "/index.html") => asset_reply(assets::INDEX),
-        ("GET", path) => match asset {
-            Some(_) => asset_reply(path),
-            None if path == "/api/hello" => hello_reply(app, session.as_ref()),
-            None => api(app, req, session.as_ref())?,
-        },
-        ("POST", "/api/sign-in") => sign_in(app, req, conn.peer())?,
-        ("POST", _) => api(app, req, session.as_ref())?,
-        _ => http::Reply::failure(
-            405,
-            &Failure::new(FailureKind::BadRequest, "That method is not used here."),
-        ),
+    let mut reply = match (asset, path) {
+        (Some(asset), _) => http::Reply::new(200, asset.content_type, asset.bytes),
+        (None, "/api/hello") => http::Reply::json(200, &hello(app, session.as_ref())),
+        (None, "/api/sign-in") => sign_in(app, req, conn.peer()),
+        (None, _) => api(app, req, session.as_ref()),
     };
     if set_cookie {
         if let Some(session) = &session {
@@ -145,10 +143,24 @@ fn signed_out() -> Failure {
     Failure::new(FailureKind::NotAllowed, "Sign in first.")
 }
 
-fn asset_reply(path: &str) -> http::Reply {
-    match assets::find(path) {
-        Some(asset) => http::Reply::new(200, asset.content_type, asset.bytes.to_vec()),
-        None => http::Reply::text(404, "Not found.\n"),
+/// The one method each path answers to (PLAN.md 3.4). None for a path that is
+/// not there.
+fn method_of(path: &str) -> Option<&'static str> {
+    match path {
+        "/" | "/api/hello" | "/api/runs" | "/api/terminal" => Some("GET"),
+        "/api/sign-in" | "/api/sign-out" | "/api/admin" | "/api/admin/off" => Some("POST"),
+        _ => {
+            if let Some(name) = path.strip_prefix("/api/op/") {
+                // What changes something is POST, whether or not it answers a
+                // run: `services.do` answers JSON.
+                return ops::find(name).map(|op| if op.changes { "POST" } else { "GET" });
+            }
+            match run_path(path) {
+                Some((_, "stop")) => Some("POST"),
+                Some(_) => Some("GET"),
+                None => assets::find(path).map(|_| "GET"),
+            }
+        }
     }
 }
 
@@ -166,11 +178,7 @@ fn clear_cookie(app: &App) -> String {
     )
 }
 
-/// `/api/hello`, and the answer to signing in and out.
-fn hello_reply(app: &App, session: Option<&Arc<Session>>) -> http::Reply {
-    http::Reply::json(200, &hello(app, session))
-}
-
+/// What `/api/hello` says, and the answer to signing in and out.
 fn hello(app: &App, session: Option<&Arc<Session>>) -> Value {
     json!({
         "host": app.facts.host,
@@ -187,10 +195,10 @@ fn hello(app: &App, session: Option<&Arc<Session>>) -> Value {
     })
 }
 
-fn sign_in(app: &Arc<App>, req: &http::Request, peer: String) -> io::Result<http::Reply> {
+fn sign_in(app: &Arc<App>, req: &http::Request, peer: String) -> http::Reply {
     let body = match body_object(req) {
         Ok(body) => body,
-        Err(failure) => return Ok(http::Reply::failure(400, &failure)),
+        Err(failure) => return http::Reply::failure(400, &failure),
     };
     let user = body.get("user").and_then(Value::as_str).unwrap_or_default();
     let password = body
@@ -199,9 +207,8 @@ fn sign_in(app: &Arc<App>, req: &http::Request, peer: String) -> io::Result<http
         .unwrap_or_default();
     match signin::attempt(app, user, password, &peer) {
         Ok(session) => {
-            let mut reply = http::Reply::json(200, &hello(app, Some(&session)));
-            reply = reply.header("Set-Cookie", cookie(app, &session.token));
-            Ok(reply)
+            http::Reply::json(200, &hello(app, Some(&session)))
+                .header("Set-Cookie", cookie(app, &session.token))
         }
         Err(failure) => {
             let status = if failure.kind == FailureKind::BadPassword {
@@ -209,171 +216,95 @@ fn sign_in(app: &Arc<App>, req: &http::Request, peer: String) -> io::Result<http
             } else {
                 status_for(&failure)
             };
-            Ok(http::Reply::failure(status, &failure))
+            http::Reply::failure(status, &failure)
         }
     }
 }
 
+/// The answer of the person's helper, as the page gets it.
+fn answered(answer: Result<Value, Failure>) -> http::Reply {
+    match answer {
+        Ok(value) => http::Reply::json(200, &value),
+        Err(failure) => http::Reply::failure(status_for(&failure), &failure),
+    }
+}
+
 /// Everything but `/api/hello` and `/api/sign-in`, which need no session.
-fn api(
-    app: &Arc<App>,
-    req: &http::Request,
-    session: Option<&Arc<Session>>,
-) -> io::Result<http::Reply> {
+fn api(app: &Arc<App>, req: &http::Request, session: Option<&Arc<Session>>) -> http::Reply {
     let Some(session) = session else {
-        return Ok(http::Reply::failure(401, &signed_out()));
+        return http::Reply::failure(401, &signed_out());
     };
 
     match req.path.as_str() {
+        // There is nothing to sign in to again in development; the one session
+        // stays.
+        "/api/sign-out" if app.dev => http::Reply::json(200, &hello(app, Some(session))),
         "/api/sign-out" => {
-            if app.dev {
-                // There is nothing to sign in to again in development; the one
-                // session stays.
-                return Ok(http::Reply::json(200, &hello(app, Some(session))));
-            }
             app.remove(&session.token);
             session.link.close();
-            let mut reply = http::Reply::json(200, &hello(app, None));
-            reply = reply.header("Set-Cookie", clear_cookie(app));
-            Ok(reply)
+            http::Reply::json(200, &hello(app, None)).header("Set-Cookie", clear_cookie(app))
         }
         "/api/admin" => {
             let body = match body_object(req) {
                 Ok(body) => body,
-                Err(failure) => return Ok(http::Reply::failure(400, &failure)),
+                Err(failure) => return http::Reply::failure(400, &failure),
             };
             let password = body
                 .get("password")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let args = json!({ "password": password });
-            match session.ask("admin.on", args) {
-                Ok(_) => {
-                    if let Ok(mut when) = session.admin.lock() {
-                        *when = Some(std::time::Instant::now());
-                    }
-                    Ok(http::Reply::json(200, &hello(app, Some(session))))
-                }
-                Err(failure) => Ok(http::Reply::failure(status_for(&failure), &failure)),
+            if let Err(failure) = session.ask("admin.on", json!({ "password": password })) {
+                return http::Reply::failure(status_for(&failure), &failure);
             }
+            if let Ok(mut when) = session.admin.lock() {
+                *when = Some(std::time::Instant::now());
+            }
+            http::Reply::json(200, &hello(app, Some(session)))
         }
         "/api/admin/off" => {
             let _ = session.ask("admin.off", json!({}));
             if let Ok(mut when) = session.admin.lock() {
                 *when = None;
             }
-            Ok(http::Reply::json(200, &hello(app, Some(session))))
+            http::Reply::json(200, &hello(app, Some(session)))
         }
-        "/api/runs" => match session.ask("runs.list", json!({})) {
-            Ok(value) => Ok(http::Reply::json(200, &value)),
-            Err(failure) => Ok(http::Reply::failure(status_for(&failure), &failure)),
+        "/api/runs" => answered(session.ask("runs.list", json!({}))),
+        path => match run_path(path) {
+            Some((id, _)) => answered(session.ask("run.stop", json!({ "id": id }))),
+            None => operation(session, req),
         },
-        path => {
-            if let Some((id, what)) = run_path(path) {
-                return match (req.method.as_str(), what) {
-                    ("POST", "stop") => match session.ask("run.stop", json!({ "id": id })) {
-                        Ok(value) => Ok(http::Reply::json(200, &value)),
-                        Err(failure) => {
-                            Ok(http::Reply::failure(status_for(&failure), &failure))
-                        }
-                    },
-                    _ => Ok(http::Reply::failure(
-                        405,
-                        &Failure::new(FailureKind::BadRequest, "That is not a run request."),
-                    )),
-                };
-            }
-            operation(session, req)
-        }
     }
 }
 
-/// `/api/op/NAME`: a read with GET, a run with POST.
-fn operation(session: &Arc<Session>, req: &http::Request) -> io::Result<http::Reply> {
+/// `/api/op/NAME`: a read with GET, a change with POST.
+fn operation(session: &Arc<Session>, req: &http::Request) -> http::Reply {
+    let refused = |status: u16, text: String| {
+        http::Reply::failure(status, &Failure::new(FailureKind::BadRequest, text))
+    };
     let Some(name) = req.path.strip_prefix("/api/op/") else {
-        return Ok(http::Reply::failure(
-            404,
-            &Failure::new(FailureKind::BadRequest, "There is nothing here."),
-        ));
+        return refused(404, "There is nothing here.".to_string());
     };
-    let Some(op) = ops::find(name) else {
-        return Ok(http::Reply::failure(
-            400,
-            &Failure::new(
-                FailureKind::BadRequest,
-                format!("There is no operation called `{name}`."),
-            ),
-        ));
-    };
-    // PLAN.md 3.4: the operations that change something are POST, and the
-    // others are GET. Which of them answer a run is not this question:
-    // `services.do` changes something and answers JSON.
-    let changes = op.changes;
-    match req.method.as_str() {
-        "GET" if changes => {
-            return Ok(http::Reply::failure(
-                400,
-                &Failure::new(
-                    FailureKind::BadRequest,
-                    format!("`{name}` changes something; it is asked for with POST."),
-                ),
-            ))
-        }
-        "POST" if !changes => {
-            return Ok(http::Reply::failure(
-                400,
-                &Failure::new(
-                    FailureKind::BadRequest,
-                    format!("`{name}` changes nothing; it is read with GET."),
-                ),
-            ))
-        }
-        "GET" => {}
-        "POST" => {}
-        _ => {
-            return Ok(http::Reply::failure(
-                405,
-                &Failure::new(FailureKind::BadRequest, "That method is not used here."),
-            ))
-        }
+    if ops::find(name).is_none() {
+        return refused(400, format!("There is no operation called `{name}`."));
     }
 
-    let mut args = if req.method == "GET" {
-        match req.query_arg("args") {
-            Some(text) if !text.is_empty() => match serde_json::from_str::<Value>(text) {
-                Ok(value @ Value::Object(_)) => value,
-                _ => {
-                    return Ok(http::Reply::failure(
-                        400,
-                        &Failure::new(
-                            FailureKind::BadRequest,
-                            "The arguments are not one JSON object.",
-                        ),
-                    ))
-                }
-            },
-            _ => json!({}),
-        }
+    let args = if req.method == "GET" {
+        object(req.query_arg("args").unwrap_or_default().as_bytes())
     } else {
-        match body_object(req) {
-            Ok(body) => body,
-            Err(failure) => return Ok(http::Reply::failure(400, &failure)),
-        }
+        body_object(req)
+    };
+    let mut args = match args {
+        Ok(args) => args,
+        Err(failure) => return http::Reply::failure(400, &failure),
     };
 
     // What carries this page is the port it was asked for on (PLAN.md 3.2).
     if matches!(name, "services.list" | "network.read") {
         if let Some(port) = port_asked(req) {
-            if let Value::Object(map) = &mut args {
-                map.insert("port_used".to_string(), json!(port));
-            }
+            args["port_used"] = json!(port);
         }
     }
-
-    match session.ask(name, args) {
-        Ok(value) => Ok(http::Reply::json(200, &value)),
-        Err(failure) => Ok(http::Reply::failure(status_for(&failure), &failure)),
-    }
+    answered(session.ask(name, args))
 }
 
 /// The port the browser asked for, from `Host`.
@@ -388,10 +319,15 @@ fn port_asked(req: &http::Request) -> Option<u16> {
 }
 
 fn body_object(req: &http::Request) -> Result<Value, Failure> {
-    if req.body.is_empty() {
+    object(&req.body)
+}
+
+/// One JSON object; nothing at all is an empty one.
+fn object(text: &[u8]) -> Result<Value, Failure> {
+    if text.is_empty() {
         return Ok(json!({}));
     }
-    match serde_json::from_slice::<Value>(&req.body) {
+    match serde_json::from_slice::<Value>(text) {
         Ok(value @ Value::Object(_)) => Ok(value),
         _ => Err(Failure::new(
             FailureKind::BadRequest,
@@ -467,62 +403,49 @@ fn same_origin(req: &http::Request, secure: bool) -> bool {
 // ----------------------------------------------------------------- follow
 
 /// Server-sent events: the lines of a run, then its end.
-pub(super) fn stream_follow(
+fn stream_follow(
     conn: &mut Transport,
     session: &Arc<Session>,
     id: &str,
     from: u64,
 ) -> io::Result<()> {
-    let watcher = session.link.watch(id);
-    if let Err(failure) = session.ask("run.follow", json!({ "id": id, "from": from })) {
-        session.link.unwatch(&watcher);
-        return fail(conn, status_for(&failure), failure, true);
-    }
-    let head = "HTTP/1.1 200 OK\r\n\
-                Content-Type: text/event-stream; charset=utf-8\r\n\
-                Cache-Control: no-store\r\n\
-                X-Accel-Buffering: no\r\n\
-                Connection: close\r\n\r\n";
-    if let Err(error) = conn.write_all(head.as_bytes()).and_then(|()| conn.flush()) {
-        session.link.unwatch(&watcher);
-        let _ = session.ask("run.unfollow", json!({ "id": id }));
-        return Err(error);
-    }
-    let result = 'outer: loop {
-        match watcher.receiver.recv_timeout(Duration::from_secs(15)) {
-            Ok(Pushed::Lines { lines, .. }) => {
-                for line in lines {
-                    let text = match serde_json::to_string(&line) {
-                        Ok(text) => text,
-                        Err(_) => continue,
-                    };
-                    if let Err(error) = event(conn, "line", &text) {
-                        break 'outer Err(error);
-                    }
-                }
-            }
-            Ok(Pushed::WatchEnd { end, .. }) => {
-                let text = serde_json::to_string(&end).unwrap_or_else(|_| "{}".to_string());
-                let _ = event(conn, "end", &text);
-                break Ok(());
-            }
-            Ok(_) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if let Err(error) = conn.write_all(b": keep-alive\n\n").and_then(|()| conn.flush()) {
-                    break Err(error);
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Ok(()),
-        }
+    let watcher = match session.link.follow(id, from) {
+        Ok(watcher) => watcher,
+        Err(failure) => return fail(conn, status_for(&failure), failure, true),
     };
-    session.link.unwatch(&watcher);
-    // The last stream to leave stops the helper reading the run; the helper
-    // counts the streams following it, so this is safe beside another one.
-    let _ = session.ask("run.unfollow", json!({ "id": id }));
+    let result = send_events(conn, &watcher.receiver);
+    session.link.unfollow(watcher);
     result
 }
 
-fn event(conn: &mut Transport, name: &str, data: &str) -> io::Result<()> {
+fn send_events(conn: &mut Transport, pushes: &Receiver<Pushed>) -> io::Result<()> {
+    conn.expect_stream()?;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n\
+         X-Accel-Buffering: no\r\n{}\r\n",
+        http::common_headers(true)
+    );
+    conn.write_all(head.as_bytes())?;
+    loop {
+        match pushes.recv_timeout(Duration::from_secs(15)) {
+            Ok(Pushed::Lines { lines, .. }) => {
+                for line in &lines {
+                    event(conn, "line", line)?;
+                }
+            }
+            Ok(Pushed::WatchEnd { end, .. }) => return event(conn, "end", &end),
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                conn.write_all(b": keep-alive\n\n")?;
+                conn.flush()?;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+    }
+}
+
+fn event(conn: &mut Transport, name: &str, data: &impl Serialize) -> io::Result<()> {
+    let data = serde_json::to_string(data)?;
     conn.write_all(format!("event: {name}\ndata: {data}\n\n").as_bytes())?;
     conn.flush()
 }

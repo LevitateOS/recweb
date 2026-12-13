@@ -4,41 +4,15 @@
 // mount out of disks.read, recab's own status, recupdate's own answer. Nothing
 // is worked out here that the system did not say.
 
-import { ask, change } from "../api.js";
+import { ask } from "../api.js";
 import { el } from "../kit/dom.js";
-import { go, flash, readAgain } from "../kit/frame.js";
-import { panel, facts, button } from "../kit/panel.js";
+import { go, readAgain } from "../kit/frame.js";
+import { panel, facts, button, head, stack } from "../kit/panel.js";
+import { askRestart, releaseState, restartNow } from "../kit/release.js";
 import { bar } from "../kit/steps.js";
-import { before } from "../kit/before.js";
-import { bytes, list } from "../kit/words.js";
+import { bytes, counted, list, quiet } from "../kit/words.js";
+import { filledMounts, fullMounts, mountName, rootsOf, usedPart, usedPercent } from "./disks.js";
 import { showUnit } from "./logs.js";
-
-// A mount this full is shown as needing a person.
-const FULL = 0.9;
-
-async function quiet(promise) {
-  try {
-    return await promise;
-  } catch {
-    return null;
-  }
-}
-
-function stack(...children) {
-  return el(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:14px;width:100%;min-width:0" },
-    ...children,
-  );
-}
-
-function head(title, detail, actions) {
-  const left = el("div", null, el("h1", null, title));
-  if (detail) left.append(el("p", null, detail));
-  const node = el("div", { class: "hd" }, left);
-  if (actions && actions.length) node.append(el("div", { class: "row" }, ...actions));
-  return node;
-}
 
 function duration(seconds) {
   const whole = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -57,74 +31,71 @@ function part(used, total) {
   return Math.min(1, Math.max(0, Number(used) / whole));
 }
 
-function percent(value) {
-  return `${Math.round(value * 100)}%`;
-}
-
-function mountName(mount, roots) {
-  if (mount.target === "/") return roots === 2 ? "Root A" : "The running system";
-  return mount.target;
-}
-
-function disksOf(tree) {
-  const devices = tree?.blockdevices;
-  return Array.isArray(devices) ? devices : [];
-}
-
-function fullMounts(disks) {
-  const mounts = disks?.mounts;
-  if (!Array.isArray(mounts)) return [];
-  return mounts
-    .filter((mount) => mount.size > 0 && part(mount.used, mount.size) >= FULL)
-    .sort((a, b) => part(b.used, b.size) - part(a.used, a.size));
-}
-
 function addressOf(network) {
   const links = network?.links;
   if (!Array.isArray(links)) return "";
-  for (const link of links) {
+  // The loopback link is no address of this server's.
+  const real = links.filter((link) => link.name !== "lo");
+  for (const link of real) {
     for (const address of link.addresses ?? []) {
-      if (String(address).includes(".")) return address;
+      if (String(address).includes(".")) return String(address).split("/")[0];
     }
   }
-  for (const link of links) {
+  for (const link of real) {
     const first = (link.addresses ?? [])[0];
-    if (first) return first;
+    if (first) return String(first).split("/")[0];
   }
   return "";
 }
 
 function signedIn(who) {
   const others = who?.others;
-  if (!Array.isArray(others) || others.length === 0) return "No one else";
+  if (!Array.isArray(others)) return "Could not be told";
+  if (others.length === 0) return "No one";
   return list(
     others.map((other) => (other.from ? `${other.user}, from ${other.from}` : other.user)),
   );
 }
 
-// recupdate's answer: the running release's manifest and the daily check's
-// file, kept apart as `release.known` answers them. Only a release the check
-// found counts.
-function releaseRow(release, roots) {
-  const newer = release && release.check && release.check.available;
-  if (!newer || !newer.version) return null;
-  const installed =
-    (release.installed && release.installed.version) ||
-    (release.check && release.check.installed && release.check.installed.version);
-  let text;
-  if (roots === 2) {
-    text = "It is installed into the other root. The running root is not changed.";
-  } else if (installed) {
-    text = `This system runs ${installed}.`;
-  } else {
-    text = "It is installed into this system's one root.";
+// recupdate's answer, read as the apps read it (`releaseState`): a newer
+// release, an update that did not finish, a channel that was refused or is
+// stale. Each is told by recupdate; nothing is worked out here.
+function releaseRows(release, roots, recab) {
+  const { state, installed } = releaseState(release);
+  const target = roots === 2 ? "/roots" : "/updater";
+  const rows = [];
+  const see = { action: "See the release", press: () => go(target) };
+  if (state.interrupted) {
+    rows.push({
+      title: "An earlier update did not finish",
+      text:
+        `Release ${state.interrupted.version} was being installed when it stopped. Until it is finished, ` +
+        "some files of this system are new and some are old.",
+      ...see,
+    });
   }
-  return {
-    title: `Release ${newer.version} is available`,
-    text,
-    action: "See the release",
-    press: () => go(roots === 2 ? "/roots" : "/updater"),
-  };
+  if (state.kind === "failed") {
+    rows.push({ title: "The check for updates did not work", text: state.error, ...see });
+  }
+  if (state.kind === "available" && state.version) {
+    const running = installed ? installed.version : state.installedVersion;
+    let text;
+    if (roots === 2) {
+      text =
+        recab && recab.other && recab.booted
+          ? `It is installed into root ${recab.other}. Root ${recab.booted} is not changed.`
+          : "It is installed into the other root. The running root is not changed.";
+    } else if (running) {
+      text = `This system runs ${running}.`;
+    } else {
+      text = "It is installed into this system's one root.";
+    }
+    rows.push({ title: `Release ${state.version} is available`, text, ...see });
+  }
+  if (state.stale && (state.kind === "available" || state.kind === "up-to-date")) {
+    rows.push({ title: "The update channel may be out of date", text: state.stale, ...see });
+  }
+  return rows;
 }
 
 // recab's own status, schema 12: only the states in which it waits for a person.
@@ -177,18 +148,11 @@ function recabRow(status) {
       press,
     };
   }
-  if (status.other_changed === true) {
+  const aside = status.settings_set_aside;
+  if (aside && aside.fstab && aside.this_boot) {
     return {
-      title: "The other root was changed by hand",
-      text: "A copy or a release into it is refused until those changes are discarded.",
-      action: roots,
-      press,
-    };
-  }
-  if (status.settings_set_aside) {
-    return {
-      title: "Settings were set aside for this boot",
-      text: "The files set aside can be kept or dropped. Until then this boot runs on the settings the other root shipped.",
+      title: "Your change to /etc/fstab was set aside",
+      text: "On an A/B system, mounts are part of the root. Put the line into /run/recab/other/etc/fstab and start that root ('recab boot-other').",
       action: roots,
       press,
     };
@@ -234,7 +198,7 @@ function needsPanel(rows) {
   return section;
 }
 
-function barLine(name, amount, value) {
+function barLine(name, amount, value, warn = false) {
   return el(
     "div",
     { style: "display:flex;flex-direction:column;gap:5px;width:100%" },
@@ -245,17 +209,12 @@ function barLine(name, amount, value) {
       el("span", { class: "sp" }),
       el("span", { class: "dim" }, amount),
     ),
-    bar(value),
+    bar(value, warn),
   );
 }
 
-function inUse(about, disks) {
+function inUse(about, disks, roots) {
   const lines = [];
-  if (about.cpus > 0) {
-    const load = Number(about.load?.[0] ?? 0);
-    const value = Math.min(1, Math.max(0, load / about.cpus));
-    lines.push(barLine("Processor", `${percent(value)} of ${about.cpus} cores`, value));
-  }
   const total = Number(about.memory?.total ?? 0);
   if (total > 0) {
     const available = Number(about.memory?.available ?? 0);
@@ -263,89 +222,43 @@ function inUse(about, disks) {
       barLine("Memory", `${bytes(total - available)} of ${bytes(total)}`, part(total - available, total)),
     );
   }
-  const mounts = disks?.mounts;
-  if (Array.isArray(mounts)) {
-    const root = mounts.find((mount) => mount.target === "/");
-    if (root) {
-      lines.push(
-        barLine(
-          mountName(root, about.roots),
-          `${bytes(root.used)} of ${bytes(root.size)}`,
-          part(root.used, root.size),
-        ),
-      );
-    }
-    const others = mounts
-      .filter((mount) => mount.target !== "/" && mount.size > 0)
-      .sort((a, b) => part(b.used, b.size) - part(a.used, a.size));
-    const fullest = others[0];
-    if (fullest) {
-      lines.push(
-        barLine(
-          fullest.target,
-          `${bytes(fullest.used)} of ${bytes(fullest.size)}`,
-          part(fullest.used, fullest.size),
-        ),
-      );
-    }
+  const mounts = Array.isArray(disks?.mounts) ? disks.mounts : [];
+  const base = mounts.find((mount) => mount.target === "/");
+  if (base) {
+    lines.push(barLine(mountName(base, roots), `${bytes(base.used)} of ${bytes(base.size)}`, usedPart(base), usedPart(base) >= 0.9));
+  }
+  const fullest = filledMounts(disks).find((mount) => mount.target !== "/");
+  if (fullest) {
+    lines.push(
+      barLine(mountName(fullest, roots), `${bytes(fullest.used)} of ${bytes(fullest.size)}`, usedPart(fullest), usedPart(fullest) >= 0.9),
+    );
   }
   return panel("In use now", {}, ...lines);
 }
 
 function aboutFacts(about, network, who) {
-  const os = [about.os?.name, about.os?.version].filter(Boolean).join(" ");
+  const address = addressOf(network);
   const rows = [
-    ["System", os || "—"],
-    ["Kernel", about.kernel ? `Linux ${about.kernel}` : "—"],
     ["Processor", about.cpus ? `${about.cpus} cores` : "—"],
     ["Memory", about.memory?.total ? bytes(about.memory.total) : "—"],
     ["Swap", about.swap?.total ? bytes(about.swap.total) : "None"],
-    [
-      "Load",
-      Array.isArray(about.load) ? about.load.map((value) => Number(value).toFixed(2)).join(", ") : "—",
-    ],
+    ...(address ? [["Address", address]] : []),
+    ["Load", Array.isArray(about.load) ? about.load.map((value) => Number(value).toFixed(2)).join(", ") : "—"],
+    ["Signed in", signedIn(who)],
   ];
-  const address = addressOf(network);
-  if (address) rows.push(["Address", address]);
-  rows.push(["Signed in", signedIn(who)]);
   return panel("This server", {}, facts(rows));
 }
 
-async function restart() {
-  try {
-    await change("system.restart", {});
-    flash("Restarting. This page waits for the server to answer again.");
-  } catch (error) {
-    if (error && error.kind) flash(error.text || "The restart was refused.");
-    else flash("The connection ended while the server was restarting.");
-  }
-}
-
-function askRestart(view, about, who) {
-  const others = Array.isArray(who?.others) ? who.others : [];
-  const happens = ["The server restarts at once. Anything unsaved is lost."];
-  if (others.length === 0) {
-    happens.push("No one else is signed in.");
-  } else if (others.length === 1) {
-    happens.push(
-      `One other person is signed in to this server, ${others[0].user}${others[0].from ? ` from ${others[0].from}` : ""}, and everything it serves stops until it is back.`,
-    );
-  } else {
-    happens.push(
-      `${others.length} other people are signed in to this server, and everything it serves stops until it is back.`,
-    );
-  }
-  happens.push("This page waits for the server and asks you to sign in when it answers.");
+async function askRestartHere(view, about, recab) {
   view.replaceChildren(
-    before({
-      title: "Restart this server now?",
-      lead: "Nothing has started. This is what will happen if you go on.",
-      happens,
-      command: "/sbin/reboot",
-      go: "Restart now",
-      onGo: () => restart(),
-      onCancel: () => readAgain(),
-    }),
+    await askRestart(
+      {
+        starts: recab ? recab.next_boot_once || recab.boot_default || "" : "",
+        nextOnce: Boolean(recab && recab.next_boot_once),
+        singleRoot: about.roots !== 2,
+      },
+      { onGo: () => restartNow((element) => view.replaceChildren(element), () => readAgain()), onCancel: () => readAgain() },
+    ),
   );
 }
 
@@ -354,18 +267,21 @@ export const page = {
 
   async read() {
     const about = await ask("system.about", {});
-    const [who, disks, network, release, recab] = await Promise.all([
+    const [who, disks, network, release, recab, mine, everyone] = await Promise.all([
       quiet(ask("system.who", {})),
       quiet(ask("disks.read", {})),
       quiet(ask("network.read", {})),
       quiet(ask("release.known", {})),
       about && about.roots === 2 ? quiet(ask("recab.status", {})) : Promise.resolve(null),
+      quiet(ask("recipe.updates", { place: "me" })),
+      quiet(ask("recipe.updates", { place: "everyone" })),
     ]);
-    return { about, who, disks, network, release, recab };
+    return { about, who, disks, network, release, recab, mine, everyone };
   },
 
   draw(data) {
-    const { about, who, disks, network, release, recab } = data;
+    const { about, who, disks, network, release, recab, mine, everyone } = data;
+    const roots = rootsOf(recab);
     const title = about.host || "This server";
     const clauses = [];
     const os = [about.os?.name, about.os?.version].filter(Boolean).join(" ");
@@ -373,17 +289,23 @@ export const page = {
     if (about.kernel) clauses.push(`Linux ${about.kernel}`);
     const detail = `${clauses.join(" on ")}. Running for ${duration(about.uptime_secs)}.`;
 
-    const view = stack(
-      head(title, detail, [
-        button("Restart…", { onPress: () => askRestart(view, about, who) }),
-      ]),
-    );
+    const view = stack(head(title, detail, [button("Restart…", { onPress: () => askRestartHere(view, about, recab) })]));
 
     const needs = [];
-    const newer = releaseRow(release, about.roots);
-    if (newer) needs.push(newer);
+    needs.push(...releaseRows(release, about.roots, recab));
     const recabNeeds = recabRow(recab);
     if (recabNeeds) needs.push(recabNeeds);
+    // Recipe's own count; no row when there is none or it could not be read.
+    const named = [mine, everyone].map((answer) => (answer && Array.isArray(answer.updates) ? answer.updates.length : null));
+    const programs = named.reduce((sum, count) => sum + (count || 0), 0);
+    if (named.some((count) => count !== null) && programs > 0) {
+      needs.push({
+        title: `${counted(programs, "program", "programs")} can be updated now`,
+        text: "The recipes name a newer version.",
+        action: "Show what is installed",
+        press: () => go("/installed"),
+      });
+    }
     for (const unit of about.failed ?? []) {
       needs.push({
         title: `${unit} failed`,
@@ -397,7 +319,7 @@ export const page = {
     }
     for (const mount of fullMounts(disks)) {
       needs.push({
-        title: `${mountName(mount, about.roots)} is ${percent(part(mount.used, mount.size))} full`,
+        title: `${mountName(mount, roots)} is ${usedPercent(mount)}% full`,
         text: `${bytes(mount.free)} left of ${bytes(mount.size)}.`,
         action: "See the disks",
         press: () => go("/disks"),
@@ -405,7 +327,7 @@ export const page = {
     }
     if (needs.length) view.append(needsPanel(needs));
 
-    view.append(el("div", { class: "two" }, inUse(about, disks), aboutFacts(about, network, who)));
+    view.append(el("div", { class: "two" }, inUse(about, disks, roots), aboutFacts(about, network, who)));
     return view;
   },
 

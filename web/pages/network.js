@@ -7,22 +7,9 @@
 import { ask, change } from "../api.js";
 import { el } from "../kit/dom.js";
 import { flash, readAgain } from "../kit/frame.js";
-import { button, panel } from "../kit/panel.js";
+import { button, head, panel, select, stack } from "../kit/panel.js";
+import { refusalText } from "../kit/words.js";
 import { before } from "../kit/before.js";
-
-function stack(...children) {
-  return el(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:14px;width:100%;min-width:0" },
-    ...children,
-  );
-}
-
-function head(title, detail) {
-  const left = el("div", null, el("h1", null, title));
-  if (detail) left.append(el("p", null, detail));
-  return el("div", { class: "hd" }, left);
-}
 
 function entryName(entry) {
   if (entry.kind === "service") return entry.name;
@@ -31,14 +18,19 @@ function entryName(entry) {
 
 function linkState(link) {
   const state = String(link.state || "").toUpperCase();
+  if (link.name === "lo") return el("span", { class: "dim" }, "Inside this computer");
   if (state === "UP") return el("span", null, "Connected");
   if (state === "DOWN") return el("span", { class: "dim" }, "No cable");
-  return el("span", { class: "dim" }, link.state || "Unknown");
+  return el("span", { class: "dim" }, "Unknown");
 }
 
 function linkDetail(link) {
   const addresses = Array.isArray(link.addresses) ? link.addresses : [];
-  if (addresses.length > 0) return addresses.join(", ");
+  // fe80:: addresses are made up by every interface; they are named only when nothing else is.
+  const routable = addresses.filter((one) => !/^fe80:/i.test(one));
+  const shown = routable.length ? routable : addresses;
+  if (shown.length > 2) return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+  if (shown.length > 0) return shown.join(" and ");
   return link.mac || "No address";
 }
 
@@ -52,15 +44,24 @@ export const page = {
 
   draw(data) {
     const { answer } = data;
-    const links = Array.isArray(answer?.links) ? answer.links : [];
+    // The loopback link is last: it is no connection to anything else.
+    const all = Array.isArray(answer?.links) ? answer.links : [];
+    const links = all.filter((link) => link.name !== "lo").concat(all.filter((link) => link.name === "lo"));
     const firewall = answer?.firewall || { available: false };
-    const zone = firewall.zone || "public";
+    // Every active zone, the one with the default route first; older answers
+    // name only one.
+    const zones =
+      Array.isArray(firewall.zones) && firewall.zones.length > 0
+        ? firewall.zones
+        : [{ zone: firewall.zone || "public", open: firewall.open || [], interfaces: [] }];
     const view = stack();
     view.append(head("Network"));
 
     view.append(el("h2", null, "Connections"));
     if (links.length === 0) {
-      view.append(panel("No connections were read", {}, el("p", null, "ip reported no links.")));
+      view.append(
+        panel("No connections were read", {}, el("p", null, answer?.links_why || "ip reported no links.")),
+      );
     } else {
       const rows = el("section", { class: "panel rows" });
       for (const link of links) {
@@ -68,12 +69,7 @@ export const page = {
           el(
             "div",
             { class: "r need" },
-            el(
-              "div",
-              null,
-              el("strong", null, link.name),
-              el("small", null, linkDetail(link)),
-            ),
+            el("div", null, el("strong", null, link.name), el("small", null, linkDetail(link))),
             el("span", { class: "end" }, linkState(link)),
           ),
         );
@@ -85,12 +81,10 @@ export const page = {
     const editorSlot = el("div");
     if (firewall.available) {
       heading.append(
-        el("span", { class: "dim" }, `firewalld is on, zone ${zone}. Anything not listed is refused.`),
+        el("span", { class: "dim" }, "firewalld is on. Anything not listed is refused."),
         el("span", { class: "sp" }),
-        button("Open a port…", {
-          onPress: () => {
-            showEditor(editorSlot, zone, () => readAgain());
-          },
+        button("Open…", {
+          onPress: () => showEditor(editorSlot, zones, () => readAgain()),
         }),
       );
     }
@@ -98,46 +92,43 @@ export const page = {
 
     if (!firewall.available) {
       view.append(
-        panel(
-          "The firewall is not available",
-          {},
-          el("p", null, firewall.why || "firewall-cmd could not be read."),
-        ),
+        panel("The firewall is not available", {}, el("p", null, firewall.why || "firewall-cmd could not be read.")),
       );
       return view;
     }
 
-    const open = Array.isArray(firewall.open) ? firewall.open : [];
-    const rows = el("section", { class: "panel rows" });
-    if (open.length === 0) {
-      rows.append(
-        el("div", { class: "r need" }, el("div", null, el("span", { class: "dim" }, "Nothing is open: every port is refused."))),
-      );
-    }
-    for (const entry of open) {
-      const small = [];
-      if (entry.kind === "service" && Array.isArray(entry.ports) && entry.ports.length > 0) {
-        small.push(entry.ports.join(", "));
+    for (const one of zones) {
+      const zone = one.zone;
+      const interfaces = Array.isArray(one.interfaces) && one.interfaces.length ? `, for ${one.interfaces.join(", ")}` : "";
+      view.append(el("h2", null, `Zone ${zone}${one.default ? " (the default)" : ""}${interfaces}`));
+      const open = Array.isArray(one.open) ? one.open : [];
+      const rows = el("section", { class: "panel rows" });
+      if (open.length === 0) {
+        rows.append(
+          el("div", { class: "r need" }, el("div", null, el("span", { class: "dim" }, "Nothing is open: every port is refused."))),
+        );
       }
-      small.push(zone);
-      let detail = small.join(", ");
-      if (entry.carries_page) detail += ". You are using this now.";
-      rows.append(
-        el(
-          "div",
-          { class: "r need" },
-          el("div", null, el("strong", null, entryName(entry)), el("small", null, detail)),
+      for (const entry of open) {
+        const small = [];
+        if (entry.kind === "service" && Array.isArray(entry.ports) && entry.ports.length > 0) {
+          small.push(entry.ports.join(", "));
+        }
+        small.push(zone);
+        let detail = small.join(", ");
+        if (entry.carries_page) detail += ". You are using this now.";
+        rows.append(
           el(
-            "span",
-            { class: "end" },
-            button("Close…", { onPress: () => askClose(entry) }),
+            "div",
+            { class: "r need" },
+            el("div", null, el("strong", null, entryName(entry)), el("small", null, detail)),
+            el("span", { class: "end" }, button("Close…", { onPress: () => askClose(entry, zone) })),
           ),
-        ),
-      );
+        );
+      }
+      view.append(rows);
     }
-    view.append(rows);
 
-    async function closeEntry(entry) {
+    async function closeEntry(entry, zone) {
       const name = entryName(entry);
       try {
         if (entry.kind === "service") {
@@ -145,14 +136,14 @@ export const page = {
         } else {
           await change("network.port", { open: false, zone, port: name });
         }
-        flash(`${name} is closed.`);
+        flash(`${name} is closed in zone ${zone}.`);
       } catch (error) {
-        flash(error?.text || `${name} could not be closed.`);
+        flash(refusalText(error) || `${name} could not be closed.`);
       }
       readAgain();
     }
 
-    function askClose(entry) {
+    function askClose(entry, zone) {
       const name = entryName(entry);
       const happens = [];
       if (entry.carries_page) {
@@ -160,7 +151,7 @@ export const page = {
           `${name} is how this console is reached. Once it is closed, this page stops answering there, and you will need another way in, such as SSH on the local network.`,
         );
       } else {
-        happens.push(`Anything that uses ${name} can no longer reach this server.`);
+        happens.push(`Anything that uses ${name} can no longer reach this server through zone ${zone}.`);
       }
       happens.push("The rule is removed now and again for the next boot.");
       const command =
@@ -169,12 +160,11 @@ export const page = {
           : `firewall-cmd --zone=${zone} --remove-port=${name}`;
       view.replaceChildren(
         before({
-          title: `Close ${name}?`,
-          lead: "Nothing has changed yet. This is what will happen if you go on.",
+          title: `Close ${name} in zone ${zone}?`,
           happens,
           command,
           go: "Close it",
-          onGo: () => closeEntry(entry),
+          onGo: () => closeEntry(entry, zone),
           onCancel: () => readAgain(),
         }),
       );
@@ -186,7 +176,33 @@ export const page = {
   leave() {},
 };
 
-function showEditor(slot, zone, done) {
+// 8443/tcp, 53/udp or 8000-8100/tcp, each number from 1 to 65535.
+function goodPort(value) {
+  const match = /^(\d{1,5})(?:-(\d{1,5}))?\/(tcp|udp)$/.exec(value);
+  if (!match) return false;
+  const first = Number(match[1]);
+  const last = match[2] === undefined ? first : Number(match[2]);
+  return first >= 1 && last <= 65535 && first <= last;
+}
+
+// A service name as firewalld spells it: ssh, http, dhcpv6-client.
+function goodService(value) {
+  return /^[a-z0-9][a-z0-9_-]*$/.test(value);
+}
+
+function showEditor(slot, zones, done) {
+  const kind = select(
+    [
+      ["port", "A port"],
+      ["service", "A service"],
+    ],
+    "port",
+    (value) => {
+      port.placeholder = value === "port" ? "8443/tcp" : "http";
+      port.setAttribute("aria-label", value === "port" ? "Port" : "Service");
+    },
+    "What to open",
+  );
   const port = el("input", {
     class: "f",
     type: "text",
@@ -194,36 +210,46 @@ function showEditor(slot, zone, done) {
     placeholder: "8443/tcp",
     style: "flex:1 1 200px",
   });
-  const note = el("p", { class: "dim" }, `It is opened in zone ${zone}, now and for the next boot.`);
+  const zone = el(
+    "select",
+    { class: "f", "aria-label": "Zone" },
+    ...zones.map((one) => el("option", { value: one.zone }, one.default ? `${one.zone} (the default)` : one.zone)),
+  );
+  zone.value = zones[0].zone;
+  const note = el("p", { class: "dim" }, "It is opened in the zone you choose, now and for the next boot.");
   const problem = el("p", { class: "bad" });
   problem.style.display = "none";
   const panelNode = el(
     "section",
     { class: "panel open" },
-    el("h2", null, "Open a port"),
-    el("div", { class: "row" }, port, note),
+    el("h2", null, "Open something in the firewall"),
+    el("div", { class: "row" }, kind, zone, port, note),
     problem,
     el(
       "div",
-      { class: "row", style: "justify-content:flex-end" },
+      { class: "row foot" },
       button("Cancel", { onPress: () => slot.replaceChildren() }),
       button("Open it", {
         main: true,
         onPress: async () => {
           const value = port.value.trim();
-          if (!/^\d{1,5}(-\d{1,5})?\/(tcp|udp)$/.test(value)) {
-            problem.textContent = "Write the port as 8443/tcp, 53/udp or 8000-8100/tcp.";
+          const service = kind.value === "service";
+          if (service ? !goodService(value) : !goodPort(value)) {
+            problem.textContent = service
+              ? "Write the service as firewalld names it, such as http or dhcpv6-client."
+              : "Write the port as 8443/tcp, 53/udp or 8000-8100/tcp, with numbers from 1 to 65535.";
             problem.style.display = "";
             port.focus();
             return;
           }
           problem.style.display = "none";
           try {
-            await change("network.port", { open: true, zone, port: value });
-            flash(`${value} is open.`);
+            if (service) await change("network.service", { open: true, zone: zone.value, name: value });
+            else await change("network.port", { open: true, zone: zone.value, port: value });
+            flash(`${value} is open in zone ${zone.value}.`);
             done();
           } catch (error) {
-            problem.textContent = error?.text || "The port could not be opened.";
+            problem.textContent = refusalText(error) || `${value} could not be opened.`;
             problem.style.display = "";
           }
         },

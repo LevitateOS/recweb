@@ -141,8 +141,7 @@ recab's own text and the button the app offers for it.
 What waits in root B when a copy or a release overwrites it is not recweb's
 concern: Recipe keeps a record in `other-root.json` and writes those programs
 again. Only changes made by hand are lost. The Recab app's page before a copy
-still says that software Recipe installed there is lost; its wording should
-change with this one.
+says the same, in the same words.
 
 ## 6. Running work
 

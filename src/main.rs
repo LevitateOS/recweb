@@ -8,6 +8,27 @@ mod session;
 mod wire;
 
 use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Where this program is, as it was when it started: after an update the
+/// kernel names the replaced file, which nothing can start any more.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// The program to start for a helper or a run.
+pub fn program() -> &'static Path {
+    PROGRAM.get().expect("main sets it first")
+}
+
+fn find_program() -> anyhow::Result<PathBuf> {
+    let path = std::env::current_exe()
+        .map_err(|error| anyhow::anyhow!("could not find this program: {error}"))?;
+    Ok(path
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+        .map(PathBuf::from)
+        .unwrap_or(path))
+}
 
 #[derive(Parser)]
 #[command(
@@ -53,6 +74,7 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let _ = PROGRAM.set(find_program()?);
     match cli.command {
         Some(Command::Session { root, dev }) => session::enter(root, dev),
         Some(Command::Run) => run::main(),

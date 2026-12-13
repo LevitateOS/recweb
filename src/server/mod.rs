@@ -26,8 +26,16 @@ use std::time::{Duration, Instant};
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long administrator access stays on without a request the person made.
 const ADMIN_IDLE: Duration = Duration::from_secs(15 * 60);
-/// How long a connection may take over its headers.
-const HEADER_SECONDS: u64 = 15;
+/// How long a connection may take, from its start, over TLS and its headers,
+/// and over those and its body.
+const HEADER_TIME: Duration = Duration::from_secs(15);
+const REQUEST_TIME: Duration = Duration::from_secs(30);
+/// How long it may take over an answer that has an end.
+const REPLY_TIME: Duration = Duration::from_secs(120);
+/// How long one write of a stream may wait for the browser.
+const STREAM_WRITE: Duration = Duration::from_secs(60);
+/// The most connections served at once; the next one is closed.
+const MOST_OPEN: usize = 256;
 
 /// What `/api/hello` says about this computer, read once at start.
 pub struct Facts {
@@ -103,7 +111,7 @@ pub struct Session {
     pub link: Arc<Link>,
     pub started: Instant,
     /// When administrator access was last used, while it is on.
-    pub admin: Arc<Mutex<Option<Instant>>>,
+    pub admin: Mutex<Option<Instant>>,
 }
 
 impl Session {
@@ -116,16 +124,28 @@ impl Session {
         self.admin.lock().map(|when| when.is_some()).unwrap_or(false)
     }
 
-    /// A request the person made keeps administrator access on; a page's own
-    /// reading, and following a run, do not.
-    pub fn touch(&self, auto: bool, follow: bool) {
-        if auto || follow {
-            return;
-        }
+    /// A request came in. One the person made keeps administrator access on; a
+    /// page's own reading, and following a run, do not. Access that has been
+    /// idle for too long is not kept by either.
+    pub fn touch(&self, made_by_person: bool) {
+        self.end_idle_admin();
         if let Ok(mut when) = self.admin.lock() {
-            if when.is_some() {
+            if made_by_person && when.is_some() {
                 *when = Some(Instant::now());
             }
+        }
+    }
+
+    /// Turn administrator access off when nobody used it for too long.
+    fn end_idle_admin(&self) {
+        let idle = self
+            .admin
+            .lock()
+            .ok()
+            .and_then(|mut when| when.take_if(|when| when.elapsed() > ADMIN_IDLE))
+            .is_some();
+        if idle {
+            let _ = self.ask("admin.off", serde_json::json!({}));
         }
     }
 
@@ -151,12 +171,13 @@ impl App {
     pub fn session(&self, token: &str) -> Option<Arc<Session>> {
         let mut sessions = self.sessions.lock().ok()?;
         let session = sessions.get(token)?.clone();
-        if session.expired() {
-            sessions.remove(token);
-            session.link.close();
-            return None;
+        if !session.expired() {
+            return Some(session);
         }
-        Some(session)
+        sessions.remove(token);
+        drop(sessions);
+        end_session(session);
+        None
     }
 
     pub fn insert(&self, session: Arc<Session>) {
@@ -194,6 +215,21 @@ impl App {
     }
 }
 
+/// End a session that is no longer listed. Its helper may take seconds to end,
+/// and nothing waits for that.
+fn end_session(session: Arc<Session>) {
+    eprintln!(
+        "recweb session: account={} result={}",
+        session.user,
+        if session.link.alive() {
+            "ended after 12 hours"
+        } else {
+            "its helper ended"
+        }
+    );
+    thread::spawn(move || session.link.close());
+}
+
 /// Serve until told to stop.
 pub fn serve(bind: String, idle_exit_secs: u64, dev: bool) -> anyhow::Result<()> {
     if session::euid() == 0 {
@@ -222,7 +258,7 @@ pub fn serve(bind: String, idle_exit_secs: u64, dev: bool) -> anyhow::Result<()>
         sessions: Mutex::new(HashMap::new()),
         open: AtomicUsize::new(0),
         last_seen: Mutex::new(now),
-        limits: signin::Limits::new(),
+        limits: signin::Limits::default(),
     });
 
     if dev {
@@ -244,15 +280,22 @@ pub fn serve(bind: String, idle_exit_secs: u64, dev: bool) -> anyhow::Result<()>
     for incoming in listener.incoming() {
         match incoming {
             Ok(socket) => {
-                let app = app.clone();
+                if app.open.fetch_add(1, Ordering::SeqCst) >= MOST_OPEN {
+                    app.open.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let open = Open(app.clone());
                 let tls = tls.clone();
-                thread::spawn(move || {
-                    if let Err(error) = connection(&app, socket, tls) {
+                let served = thread::Builder::new().spawn(move || {
+                    if let Err(error) = connection(&open.0, socket, tls) {
                         if !quiet(&error) {
                             eprintln!("recweb: connection: {error}");
                         }
                     }
                 });
+                if let Err(error) = served {
+                    eprintln!("recweb: no thread for a connection: {error}");
+                }
             }
             Err(error) => {
                 eprintln!("recweb: accept: {error}");
@@ -287,47 +330,120 @@ fn listener(bind: &str) -> anyhow::Result<TcpListener> {
     TcpListener::bind(bind).map_err(|error| anyhow::anyhow!("cannot listen on {bind}: {error}"))
 }
 
-/// The socket systemd passes on file descriptor 3, when it started this.
+/// The socket systemd passes on file descriptor 3, when it started this. It
+/// comes without close-on-exec: that is set at once, and the variables are
+/// removed, so that no helper holds the port (PLAN.md 2).
 fn systemd_listener() -> Option<TcpListener> {
-    let count: i32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
-    if count < 1 {
+    let number = |name: &str| std::env::var(name).ok()?.parse::<i32>().ok();
+    let (count, pid) = (number("LISTEN_FDS"), number("LISTEN_PID"));
+    for name in ["LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES"] {
+        std::env::remove_var(name);
+    }
+    let count = count.filter(|count| *count >= 1)?;
+    if pid.is_some_and(|pid| pid as u32 != std::process::id()) {
         return None;
     }
-    if let Ok(pid) = std::env::var("LISTEN_PID") {
-        if let Ok(pid) = pid.parse::<u32>() {
-            if pid != std::process::id() {
-                return None;
-            }
-        }
+    for fd in 3..3 + count {
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     }
     Some(unsafe { TcpListener::from_raw_fd(3) })
 }
 
 // -------------------------------------------------------------- connections
 
+/// An accepted socket whose reads and writes all end by one moment, while one
+/// is set: a client that sends or takes a byte now and then holds nothing for
+/// longer than that.
+pub struct Socket {
+    tcp: TcpStream,
+    opened: Instant,
+    until: Option<Instant>,
+}
+
+impl Socket {
+    /// What is left of the time, as the timeout of the next read or write.
+    fn left(&self) -> io::Result<Option<Duration>> {
+        match self.until.map(|until| until.saturating_duration_since(Instant::now())) {
+            Some(Duration::ZERO) => Err(io::ErrorKind::TimedOut.into()),
+            left => Ok(left),
+        }
+    }
+}
+
+impl Read for Socket {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some(left) = self.left()? {
+            self.tcp.set_read_timeout(Some(left))?;
+        }
+        self.tcp.read(buffer)
+    }
+}
+
+impl Write for Socket {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if let Some(left) = self.left()? {
+            self.tcp.set_write_timeout(Some(left))?;
+        }
+        self.tcp.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The bytes of one connection, plain or over TLS.
 pub enum Transport {
-    Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>),
+    Plain(Socket),
+    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, Socket>>),
 }
 
 impl Transport {
-    fn tcp(&self) -> &TcpStream {
+    fn socket(&mut self) -> &mut Socket {
         match self {
             Transport::Plain(socket) => socket,
-            Transport::Tls(stream) => &stream.sock,
+            Transport::Tls(stream) => &mut stream.sock,
         }
     }
 
-    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.tcp().set_read_timeout(timeout)
+    /// The headers are in; the body gets the rest of the request's time.
+    pub fn expect_body(&mut self) {
+        let socket = self.socket();
+        socket.until = Some(socket.opened + REQUEST_TIME);
     }
 
-    pub fn peer(&self) -> String {
-        self.tcp()
+    /// An answer that has an end comes next.
+    pub fn expect_reply(&mut self) {
+        self.socket().until = Some(Instant::now() + REPLY_TIME);
+    }
+
+    /// A stream for somebody signed in comes next, for as long as it takes.
+    pub fn expect_stream(&mut self) -> io::Result<()> {
+        let socket = self.socket();
+        socket.until = None;
+        socket.tcp.set_read_timeout(None)?;
+        socket.tcp.set_write_timeout(Some(STREAM_WRITE))
+    }
+
+    pub fn set_read_timeout(&mut self, timeout: Duration) -> io::Result<()> {
+        self.socket().tcp.set_read_timeout(Some(timeout))
+    }
+
+    pub fn peer(&mut self) -> String {
+        self.socket()
+            .tcp
             .peer_addr()
-            .map(|address| address.ip().to_string())
+            .map(|address| address.ip().to_canonical().to_string())
             .unwrap_or_else(|_| "unknown".to_string())
+    }
+
+    /// Say over TLS that nothing follows, so that the other end can tell a
+    /// whole answer from one that was cut.
+    fn finish(&mut self) {
+        if let Transport::Tls(stream) = self {
+            stream.conn.send_close_notify();
+            let _ = stream.flush();
+        }
     }
 }
 
@@ -356,53 +472,51 @@ impl Write for Transport {
     }
 }
 
-struct Open<'a>(&'a AtomicUsize);
+/// One of the connections being served.
+struct Open(Arc<App>);
 
-impl Drop for Open<'_> {
+impl Drop for Open {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.saw_a_connection();
+        self.0.open.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-fn connection(app: &Arc<App>, socket: TcpStream, tls: Option<Arc<ServerConfig>>) -> io::Result<()> {
-    app.open.fetch_add(1, Ordering::SeqCst);
-    let _open = Open(&app.open);
-    app.saw_a_connection();
-    let _ = socket.set_nodelay(true);
-    socket.set_read_timeout(Some(Duration::from_secs(HEADER_SECONDS)))?;
-    socket.set_write_timeout(Some(Duration::from_secs(60)))?;
-
+fn connection(app: &Arc<App>, tcp: TcpStream, tls: Option<Arc<ServerConfig>>) -> io::Result<()> {
+    let opened = Instant::now();
+    let _ = tcp.set_nodelay(true);
+    tcp.set_read_timeout(Some(HEADER_TIME))?;
+    let local = tcp.local_addr().ok();
+    let mut first = [0u8; 1];
+    let is_tls = tls.is_some() && tcp.peek(&mut first)? == 1 && first[0] == 0x16;
+    let socket = Socket {
+        tcp,
+        opened,
+        until: Some(opened + HEADER_TIME),
+    };
     match tls {
-        None => {
-            let mut transport = Transport::Plain(socket);
-            serve_one(app, &mut transport)
+        None => serve_one(app, &mut Transport::Plain(socket)),
+        Some(config) if is_tls => {
+            let mut conn = Transport::Tls(Box::new(tls::stream(config, socket)?));
+            let served = serve_one(app, &mut conn);
+            conn.finish();
+            served
         }
-        Some(config) => {
-            let mut first = [0u8; 1];
-            match socket.peek(&mut first) {
-                Ok(0) => return Ok(()),
-                Ok(_) => {}
-                Err(error) if quiet(&error) => return Ok(()),
+        Some(_) => {
+            // Plain HTTP on the TLS port: say where to go.
+            let mut conn = Transport::Plain(socket);
+            let reply = match http::read_request(&mut conn) {
+                Ok(Some(request)) => http::Reply::redirect(
+                    308,
+                    format!("https://{}{}", host_of(&request, local), request.target),
+                ),
+                Ok(None) => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    http::Reply::text(400, "This port answers HTTPS only.\n")
+                }
                 Err(error) => return Err(error),
-            }
-            if first[0] != 0x16 {
-                // Plain HTTP on the TLS port: say where to go.
-                let mut reader = &socket;
-                let request = http::read_request(&mut reader).ok().flatten();
-                let reply = match &request {
-                    Some(request) => http::Reply::redirect(
-                        308,
-                        format!("https://{}{}", host_of(request, socket.local_addr().ok()), request.target),
-                    ),
-                    None => http::Reply::text(400, "This port answers HTTPS only.\n"),
-                };
-                let mut transport = Transport::Plain(socket);
-                return http::write_reply(&mut transport, &reply, false);
-            }
-            let stream = tls::stream(config, socket)
-                .map_err(|error| io::Error::new(io::ErrorKind::Other, format!("{error:#}")))?;
-            let mut transport = Transport::Tls(Box::new(stream));
-            serve_one(app, &mut transport)
+            };
+            http::write_reply(&mut conn, &reply, false)
         }
     }
 }
@@ -452,51 +566,24 @@ fn housekeeping(app: Arc<App>, idle_exit_secs: u64) {
         thread::sleep(Duration::from_secs(5));
 
         // Sessions that lived too long, and helpers that ended.
-        let now = Instant::now();
-        let mut ended = Vec::new();
-        if let Ok(mut sessions) = app.sessions.lock() {
-            sessions.retain(|token, session| {
-                let keep = now.duration_since(session.started) <= SESSION_TTL && session.link.alive();
-                if !keep {
-                    ended.push((token.clone(), session.clone()));
-                }
-                keep
-            });
-        }
-        for (token, session) in ended {
-            eprintln!(
-                "recweb session: account={} result={}",
-                session.user,
-                if session.link.alive() {
-                    "ended after 12 hours"
-                } else {
-                    "its helper ended"
-                }
-            );
-            let _ = token;
-            session.link.close();
-        }
+        let ended: Vec<_> = app
+            .sessions
+            .lock()
+            .map(|mut sessions| {
+                sessions
+                    .extract_if(|_, session| session.expired())
+                    .map(|(_, session)| session)
+                    .collect()
+            })
+            .unwrap_or_default();
+        ended.into_iter().for_each(end_session);
 
-        // Administrator access without a request the person made.
+        // Administrator access without a request the person made. Each in its
+        // own time: a helper that does not answer holds up nobody else.
         for session in app.see() {
-            let idle = session
-                .admin
-                .lock()
-                .ok()
-                .and_then(|when| *when)
-                .map(|when| when.elapsed() > ADMIN_IDLE)
-                .unwrap_or(false);
-            if !idle {
-                continue;
+            if session.admin_on() {
+                thread::spawn(move || session.end_idle_admin());
             }
-            let link = session.link.clone();
-            let admin = session.admin.clone();
-            thread::spawn(move || {
-                let _ = link.ask("admin.off", serde_json::json!({}));
-                if let Ok(mut when) = admin.lock() {
-                    *when = None;
-                }
-            });
         }
 
         // Idle exit: nobody signed in, nothing open, long enough quiet. Runs do
@@ -507,9 +594,6 @@ fn housekeeping(app: Arc<App>, idle_exit_secs: u64) {
             && app.quiet_for() >= Duration::from_secs(idle_exit_secs)
         {
             eprintln!("recweb: nothing has asked for {idle_exit_secs} seconds; stopping");
-            for session in app.see() {
-                session.link.close();
-            }
             std::process::exit(0);
         }
     });

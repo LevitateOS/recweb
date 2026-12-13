@@ -1,13 +1,18 @@
 //! HTTPS on every address but loopback, and the certificate recweb makes for
 //! itself: `/var/lib/recweb/server.{crt,key}`, made again when it has expired.
+//! One that an administrator put there is used and never replaced.
 
+use super::Socket;
 use anyhow::{Context, Result};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::{
+    CertificateDer, PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer,
+};
 use rustls::{ServerConfig, StreamOwned};
-use std::fs;
-use std::io;
-use std::net::{IpAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::fs::{self, OpenOptions, Permissions};
+use std::io::{self, Write};
+use std::net::IpAddr;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,70 +22,87 @@ pub const STATE_DIR: &str = "/var/lib/recweb";
 /// Made again when the certificate has less than this left.
 const RENEW_BEFORE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-fn cert_path(dir: &Path) -> PathBuf {
-    dir.join("server.crt")
-}
-
-fn key_path(dir: &Path) -> PathBuf {
-    dir.join("server.key")
-}
+/// The organisation in the certificates recweb makes, by which it knows them
+/// again. Only those are ever replaced.
+const MADE_HERE: &str = "Made by recweb for this host";
 
 /// The TLS configuration for the listener: the certificate that is there, or a
 /// new one for this host's name and addresses.
 pub fn server_config(dir: &Path) -> Result<Arc<ServerConfig>> {
-    let cert = cert_path(dir);
-    let key = key_path(dir);
-    let (certs, key_der) = match load(&cert, &key) {
-        Ok(pair) => pair,
-        Err(why) => {
-            eprintln!("recweb: {why}; making a certificate for this host");
-            make(dir)?
-        }
+    let cert = dir.join("server.crt");
+    let key = dir.join("server.key");
+    let there = |path: &Path| {
+        path.try_exists()
+            .with_context(|| format!("looking for {}", path.display()))
     };
+    if !there(&cert)? && !there(&key)? {
+        eprintln!("recweb: no certificate yet; making one for this host");
+        return make(dir);
+    }
+
+    let chain = certificates(&cert);
+    let first = chain.as_ref().ok().and_then(|chain| chain.first());
+    let ours = first.is_some_and(|der| holds(der, MADE_HERE.as_bytes()));
+    let ends = first.and_then(|der| not_after(der));
+    let left = |time: Duration| ends.is_none_or(|ends| ends > SystemTime::now() + time);
+
+    match chain.and_then(|chain| configured(chain, private_key(&key)?)) {
+        Ok(_) if ours && !left(RENEW_BEFORE) => {
+            eprintln!("recweb: the certificate has expired or is about to; making a new one");
+            make(dir)
+        }
+        Ok(config) => {
+            if !left(Duration::ZERO) {
+                eprintln!(
+                    "recweb: the certificate at {} has expired. recweb did not make it and goes \
+                     on using it; replace it",
+                    cert.display()
+                );
+            }
+            Ok(config)
+        }
+        Err(error) if ours => {
+            eprintln!("recweb: {error:#}; making a new certificate");
+            make(dir)
+        }
+        Err(error) => Err(error.context(format!(
+            "the certificate in {} cannot be used, and recweb did not make it, so it is left as \
+             it is. Repair it, or remove server.crt and server.key to have one made",
+            dir.display()
+        ))),
+    }
+}
+
+fn configured(
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> Result<Arc<ServerConfig>> {
     let config = ServerConfig::builder()
         .with_no_client_auth()
-        .with_single_cert(certs, key_der)
+        .with_single_cert(chain, key)
         .context("the certificate and its key do not go together")?;
     Ok(Arc::new(config))
 }
 
-fn load(cert: &Path, key: &Path) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
-    let cert_pem = fs::read_to_string(cert)
-        .with_context(|| format!("there is no certificate at {}", cert.display()))?;
-    let key_pem = fs::read_to_string(key)
-        .with_context(|| format!("there is no key at {}", key.display()))?;
-    let certs = certificates(&cert_pem)?;
-    let first = certs
-        .first()
-        .context("the certificate file holds no certificate")?;
-    if let Some(not_after) = not_after(first.as_ref()) {
-        let now = SystemTime::now();
-        if not_after <= now + RENEW_BEFORE {
-            anyhow::bail!("the certificate at {} has expired or is about to", cert.display());
-        }
-    }
-    let key_der = private_key(&key_pem)?;
-    Ok((certs, key_der))
-}
-
-fn make(dir: &Path) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
-    fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+fn make(dir: &Path) -> Result<Arc<ServerConfig>> {
     let names = names()?;
     let mut params = rcgen::CertificateParams::new(names.clone())?;
-    params
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, names.first().cloned().unwrap_or_default());
+    let name = &mut params.distinguished_name;
+    name.push(rcgen::DnType::CommonName, names[0].clone());
+    name.push(rcgen::DnType::OrganizationName, MADE_HERE);
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
     let (year, month, day) = today();
     params.not_before = rcgen::date_time_ymd(year, month, day);
     params.not_after = rcgen::date_time_ymd(year + 2, month, day);
     let signing = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let certificate = params.self_signed(&signing)?;
 
-    write_private(&key_path(dir), signing.serialize_pem().as_bytes())?;
-    write(&cert_path(dir), certificate.pem().as_bytes())?;
-    let certs = certificates(&certificate.pem())?;
-    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing.serialize_der()));
-    Ok((certs, key_der))
+    // The certificate first: should this end in between, it is there to say
+    // that what is missing or does not match may be made again.
+    write(&dir.join("server.crt"), 0o644, &certificate.pem())?;
+    write(&dir.join("server.key"), 0o600, &signing.serialize_pem())?;
+    let key = PrivatePkcs8KeyDer::from(signing.serialize_der());
+    configured(vec![certificate.der().clone()], key.into())
 }
 
 fn unix_time(time: SystemTime) -> (i32, u8, u8) {
@@ -122,40 +144,48 @@ fn civil_from_days(days: i64) -> (i32, u8, u8) {
     (year, month, day)
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
-    fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
-    fs::rename(&temporary, path).with_context(|| format!("naming {}", path.display()))?;
-    Ok(())
+/// Put a file in place whole, with this mode from the moment it exists.
+fn write(path: &Path, mode: u32, text: &str) -> Result<()> {
+    let temporary = path.with_extension("new");
+    let _ = fs::remove_file(&temporary);
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.set_permissions(Permissions::from_mode(mode))?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temporary, path))
+        .with_context(|| format!("writing {}", path.display()))
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
-    fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    fs::rename(&temporary, path).with_context(|| format!("naming {}", path.display()))?;
-    Ok(())
+fn read(path: &Path) -> Result<String> {
+    fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
-fn certificates(pem: &str) -> Result<Vec<CertificateDer<'static>>> {
-    let mut certs = Vec::new();
-    for block in pem_blocks(pem, "CERTIFICATE") {
-        certs.push(CertificateDer::from(block));
+fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
+    let blocks = pem_blocks(&read(path)?, "CERTIFICATE");
+    if blocks.is_empty() {
+        anyhow::bail!("{} holds no certificate", path.display());
     }
-    Ok(certs)
+    Ok(blocks.into_iter().map(CertificateDer::from).collect())
 }
 
-fn private_key(pem: &str) -> Result<PrivateKeyDer<'static>> {
-    if let Some(block) = pem_blocks(pem, "PRIVATE KEY").into_iter().next() {
-        return Ok(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(block)));
+fn private_key(path: &Path) -> Result<PrivateKeyDer<'static>> {
+    let pem = read(path)?;
+    let block = |label: &str| pem_blocks(&pem, label).into_iter().next();
+    if let Some(der) = block("PRIVATE KEY") {
+        Ok(PrivatePkcs8KeyDer::from(der).into())
+    } else if let Some(der) = block("EC PRIVATE KEY") {
+        Ok(PrivateSec1KeyDer::from(der).into())
+    } else if let Some(der) = block("RSA PRIVATE KEY") {
+        Ok(PrivatePkcs1KeyDer::from(der).into())
+    } else {
+        anyhow::bail!("{} holds no private key this program can read", path.display())
     }
-    if let Some(block) = pem_blocks(pem, "EC PRIVATE KEY").into_iter().next() {
-        return Ok(PrivateKeyDer::Sec1(rustls::pki_types::PrivateSec1KeyDer::from(
-            block,
-        )));
-    }
-    anyhow::bail!("the key file holds no private key this program can read")
 }
 
 /// The DER inside every `-----BEGIN …-----` block of that label.
@@ -182,23 +212,33 @@ fn pem_blocks(pem: &str, label: &str) -> Vec<Vec<u8>> {
     blocks
 }
 
-/// The host's name, then every address it has, for the certificate.
+/// The host's name when it can stand in a certificate, `localhost`, and every
+/// address there is.
 fn names() -> Result<Vec<String>> {
-    let mut names = Vec::new();
     let host = hostname();
-    if !host.is_empty() {
+    let mut names = Vec::new();
+    if is_dns_name(&host) {
         names.push(host);
+    } else {
+        eprintln!("recweb: the host name is no DNS name; the certificate leaves it out");
     }
-    for address in addresses()? {
-        let text = address.to_string();
-        if !names.contains(&text) {
-            names.push(text);
-        }
-    }
-    if names.is_empty() {
-        names.push("localhost".to_string());
-    }
+    names.push("localhost".to_string());
+    names.extend(addresses()?.iter().map(IpAddr::to_string));
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|name| seen.insert(name.clone()));
     Ok(names)
+}
+
+fn is_dns_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 pub fn hostname() -> String {
@@ -256,6 +296,11 @@ fn addresses() -> Result<Vec<IpAddr>> {
 }
 
 // ------------------------------------------------------- when the certificate ends
+
+/// Whether these bytes are somewhere in the certificate.
+fn holds(der: &[u8], bytes: &[u8]) -> bool {
+    der.windows(bytes.len()).any(|window| window == bytes)
+}
 
 /// The not-after time of a DER certificate, for deciding whether to make a new
 /// one. None when the bytes cannot be read; then they are used as they are.
@@ -345,8 +390,10 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 }
 
 /// One TLS connection, given the accepted socket.
-pub fn stream(config: Arc<ServerConfig>, socket: TcpStream) -> Result<StreamOwned<rustls::ServerConnection, TcpStream>> {
-    let connection = rustls::ServerConnection::new(config)
-        .context("preparing the TLS connection")?;
+pub fn stream(
+    config: Arc<ServerConfig>,
+    socket: Socket,
+) -> io::Result<StreamOwned<rustls::ServerConnection, Socket>> {
+    let connection = rustls::ServerConnection::new(config).map_err(io::Error::other)?;
     Ok(StreamOwned::new(connection, socket))
 }

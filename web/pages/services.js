@@ -7,38 +7,13 @@
 import { ask, change } from "../api.js";
 import { el } from "../kit/dom.js";
 import { flash, go, readAgain } from "../kit/frame.js";
-import { button, copyForAgent, panel } from "../kit/panel.js";
+import { button, copyForAgent, head, panel, select, stack } from "../kit/panel.js";
+import { refusalText } from "../kit/words.js";
 import { before } from "../kit/before.js";
 import { showUnit } from "./logs.js";
 
 // What the person chose in the filter row: kept while the page is read again.
 const filter = { text: "", state: "all" };
-
-function stack(...children) {
-  return el(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:14px;width:100%;min-width:0" },
-    ...children,
-  );
-}
-
-function head(title, detail, actions) {
-  const left = el("div", null, el("h1", null, title));
-  if (detail) left.append(el("p", null, detail));
-  const node = el("div", { class: "hd" }, left);
-  if (actions && actions.length) node.append(el("div", { class: "row" }, ...actions));
-  return node;
-}
-
-function select(options, value, onPick, label) {
-  const node = el(
-    "select",
-    { class: "f grow", "aria-label": label, onchange: () => onPick(node.value) },
-    ...options.map(([key, words]) => el("option", { value: key }, words)),
-  );
-  node.value = value;
-  return node;
-}
 
 function category(service) {
   if (service.active === "failed") return "failed";
@@ -67,7 +42,7 @@ function verb(action) {
   return { start: "Start", stop: "Stop", restart: "Restart", enable: "Enable", disable: "Disable" }[action];
 }
 
-function refusalText(service, action) {
+function losesWords(action) {
   switch (action) {
     case "stop":
       return [
@@ -91,7 +66,7 @@ function refusalText(service, action) {
 function carriesWords(service) {
   if (/recweb/.test(service.unit)) {
     return [
-      "This console stops answering, including the page you are on. You would need a shell on the server, or SSH, to start it again.",
+      "This console stops answering, including the page you are on. Its socket stays open: opening this address again starts it.",
     ];
   }
   if (/sshd|ssh\.service/.test(service.unit)) {
@@ -140,6 +115,9 @@ function failedPanel(service, act) {
     ),
   );
 }
+
+// The unit whose buttons take the focus when the page is drawn again.
+let keepFocus = "";
 
 export const page = {
   path: "/services",
@@ -195,6 +173,7 @@ export const page = {
         render();
       },
       "State",
+      true,
     );
     view.append(el("div", { class: "row" }, search, stateSelect));
 
@@ -203,17 +182,18 @@ export const page = {
         await change("services.do", { action, unit: service.unit });
         flash(`${verb(action)} sent for ${service.unit}.`);
       } catch (error) {
-        flash(error?.text || `${verb(action)} did not work for ${service.unit}.`);
+        flash(refusalText(error) || `${verb(action)} did not work for ${service.unit}.`);
       }
+      // The row is drawn again with other buttons; the focus stays on it.
+      keepFocus = service.unit;
       readAgain();
     }
 
     function askFirst(action, service) {
-      const happens = [...refusalText(service, action), ...carriesWords(service)];
+      const happens = [...losesWords(action), ...carriesWords(service)];
       view.replaceChildren(
         before({
           title: `${verb(action)} ${service.unit}?`,
-          lead: "Nothing has changed yet. This is what will happen if you go on.",
           happens,
           command: `systemctl ${action} -- ${service.unit}`,
           go: `${verb(action)} it`,
@@ -286,11 +266,11 @@ export const page = {
         rows.append(
           el(
             "div",
-            { class: "r sv" },
+            { class: "r sv", "data-unit": service.unit },
             el(
               "div",
               null,
-              el("strong", null, service.unit),
+              el("strong", null, service.unit.replace(/\.service$/, "")),
               el("small", null, service.description || ""),
             ),
             stateWords(service),
@@ -302,6 +282,15 @@ export const page = {
     }
 
     render();
+    if (keepFocus) {
+      const unit = keepFocus;
+      keepFocus = "";
+      setTimeout(() => {
+        const row = [...rows.querySelectorAll(".r")].find((one) => one.dataset.unit === unit);
+        const target = row && row.querySelector("button");
+        if (target) target.focus();
+      }, 0);
+    }
     return view;
   },
 

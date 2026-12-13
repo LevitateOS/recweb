@@ -6,37 +6,83 @@
 import { ask } from "../api.js";
 import { el } from "../kit/dom.js";
 import { go } from "../kit/frame.js";
+import { head, stack } from "../kit/panel.js";
 import { bar } from "../kit/steps.js";
-import { bytes } from "../kit/words.js";
+import { bytes, counted, quiet } from "../kit/words.js";
 
+// A filesystem this full is shown as needing a person.
 const FULL = 0.9;
 
-async function quiet(promise) {
-  try {
-    return await promise;
-  } catch {
-    return null;
-  }
-}
+// Filesystems that are no disk of the person's to fill: memory, images that
+// are read-only by design, and what the kernel makes up.
+const NOT_FILLED = new Set([
+  "tmpfs",
+  "devtmpfs",
+  "ramfs",
+  "overlay",
+  "squashfs",
+  "erofs",
+  "iso9660",
+  "udf",
+  "cramfs",
+  "efivarfs",
+  "proc",
+  "sysfs",
+  "cgroup2",
+  "devpts",
+  "securityfs",
+  "debugfs",
+  "tracefs",
+  "configfs",
+  "fusectl",
+  "bpf",
+  "pstore",
+  "mqueue",
+  "hugetlbfs",
+  "autofs",
+  "binfmt_misc",
+  "nsfs",
+]);
 
-function stack(...children) {
-  return el(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:14px;width:100%;min-width:0" },
-    ...children,
-  );
-}
-
-function head(title, detail) {
-  const left = el("div", null, el("h1", null, title));
-  if (detail) left.append(el("p", null, detail));
-  return el("div", { class: "hd" }, left);
-}
-
-function part(used, total) {
-  const whole = Number(total);
+// What `df` itself calls "Use%": used of what is used and still free, not of
+// the size, which holds blocks only root may fill.
+export function usedPart(mount) {
+  const whole = Number(mount.used) + Number(mount.free);
   if (!(whole > 0)) return 0;
-  return Math.min(1, Math.max(0, Number(used) / whole));
+  return Math.min(1, Math.max(0, Number(mount.used) / whole));
+}
+
+export function usedPercent(mount) {
+  return Math.ceil(usedPart(mount) * 100);
+}
+
+// The writable, local filesystems with a size, fullest first.
+export function filledMounts(disks) {
+  const mounts = disks?.mounts;
+  if (!Array.isArray(mounts)) return [];
+  return mounts
+    .filter((mount) => mount.size > 0 && !NOT_FILLED.has(mount.type))
+    .sort((a, b) => usedPart(b) - usedPart(a));
+}
+
+// Those that are 90 % full or more.
+export function fullMounts(disks) {
+  return filledMounts(disks).filter((mount) => usedPart(mount) >= FULL);
+}
+
+// The roots as recab names them: { booted, other, otherMount }, or null on a
+// system with one root, or when recab could not say.
+export function rootsOf(status) {
+  if (!status || !status.booted || !status.other) return null;
+  return { booted: status.booted, other: status.other, otherMount: status.other_mount || "" };
+}
+
+export function mountName(mount, roots) {
+  if (mount.target === "/") return roots ? `Root ${roots.booted}` : "The running system";
+  if (roots && roots.otherMount && mount.target === roots.otherMount) return `Root ${roots.other}`;
+  if (roots && mount.target === "/boot") return "Boot files";
+  if (roots && mount.target === "/boot/efi") return "Boot files (/boot/efi)";
+  return mount.target;
 }
 
 function basename(path) {
@@ -45,24 +91,15 @@ function basename(path) {
   return cut >= 0 ? text.slice(cut + 1) : text;
 }
 
-function mountName(mount, roots) {
-  if (mount.target === "/") return roots === 2 ? "Root A" : "The running system";
-  return mount.target;
-}
-
-function plural(count, one, many) {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 // The disks lsblk names, each with the device names under it. A mount belongs
 // to the disk whose tree holds the name of its source.
 function diskTree(tree) {
-  const devices = tree?.blockdevices;
+  const devices = Array.isArray(tree) ? tree : tree?.blockdevices;
   if (!Array.isArray(devices)) return [];
   const disks = [];
   for (const device of devices) {
     if (device?.type !== "disk") continue;
-    const disk = { name: device.name, size: device.size, names: new Set() };
+    const disk = { name: device.name, size: Number(device.size), names: new Set() };
     const walk = (node) => {
       if (!node) return;
       if (node.name) disk.names.add(node.name);
@@ -80,9 +117,14 @@ function groupOf(diskList, source) {
 }
 
 function diskRow(mount, roots) {
-  const fraction = part(mount.used, mount.size);
-  const small = [basename(mount.source), mount.fs_type].filter(Boolean).join(", ");
-  const detail = mount.target === "/" && roots === 2 ? `${small}, running` : small;
+  const fraction = usedPart(mount);
+  const small = [basename(mount.source), mount.type].filter(Boolean).join(", ");
+  const detail =
+    roots && mount.target === "/"
+      ? `${small}, running`
+      : roots && mount.target === roots.otherMount
+        ? `${small}, the other root`
+        : small;
   const amount = mount.size > 0 ? `${bytes(mount.used)} of ${bytes(mount.size)}` : "Size not known";
   return el(
     "div",
@@ -93,13 +135,13 @@ function diskRow(mount, roots) {
       el("strong", null, mountName(mount, roots)),
       el("small", null, detail),
     ),
-    bar(fraction),
-    el("span", { class: `end ${fraction >= FULL ? "warn" : "dim"}` }, amount),
+    bar(fraction, fraction >= FULL),
+    el("span", { class: `end ${fraction >= FULL && !NOT_FILLED.has(mount.type) ? "warn" : "dim"}` }, amount),
   );
 }
 
 function groupHeading(name, size) {
-  return el("h2", null, size ? `${name} · ${size}` : name);
+  return el("h2", null, size > 0 ? `${name} · ${bytes(size)}` : name);
 }
 
 export const page = {
@@ -108,18 +150,15 @@ export const page = {
   async read() {
     const disks = await ask("disks.read", {});
     const about = await quiet(ask("system.about", {}));
-    return { disks, about };
+    const status = about && about.roots === 2 ? await quiet(ask("recab.status", {})) : null;
+    return { disks, roots: rootsOf(status) };
   },
 
   draw(data) {
-    const { disks, about } = data;
-    const roots = about?.roots === 2 ? 2 : 1;
-    const mounts = Array.isArray(disks?.mounts) ? disks.mounts : [];
+    const { disks, roots } = data;
+    const mounts = (Array.isArray(disks?.mounts) ? disks.mounts : []).filter((mount) => !NOT_FILLED.has(mount.type));
     const tree = diskTree(disks?.disks);
     const view = stack();
-
-    const detail = `${plural(tree.length, "disk", "disks")}, ${plural(mounts.length, "mounted filesystem", "mounted filesystems")}.`;
-    view.append(head("Disks", detail));
 
     const groups = new Map();
     const other = [];
@@ -133,8 +172,10 @@ export const page = {
       groups.get(disk.name).mounts.push(mount);
     }
 
+    const detail = `${counted(groups.size, "disk", "disks")}, ${counted(mounts.length, "mounted filesystem", "mounted filesystems")}.`;
+    view.append(head("Disks", detail));
     if (groups.size === 0 && other.length === 0) {
-      view.append(el("p", { class: "dim" }, "No mounted filesystems were read."));
+      view.append(el("p", { class: "dim" }, disks?.why || "No mounted filesystems were read."));
     }
 
     for (const { disk, mounts: inDisk } of groups.values()) {

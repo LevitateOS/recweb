@@ -69,7 +69,7 @@ These were run on Rocky Linux 10.3 (EmberOS's base) with made-up accounts:
 | Wrong password | exit 1, `su: Authentication failure` |
 | Unknown account | exit 1, `su: user nosuch does not exist …` |
 | Expired password | exit 1, `You are required to change your password …` |
-| Account whose shell is `nologin` | refused, even with `-s /bin/sh` |
+| Account whose shell is `nologin` | refused, even with `-s /bin/sh`: `su: using restricted shell …` |
 | **Account with no password set** | **let in, with no prompt** |
 | **`su` run by root, any password (today's code)** | **let in, with no prompt** |
 | `su` under no-new-privileges | refused, even with the right password |
@@ -77,7 +77,7 @@ These were run on Rocky Linux 10.3 (EmberOS's base) with made-up accounts:
 | `sudo`, wrong password | `Sorry, try again.`, then it reads the next line as another password |
 | `sudo`, account not allowed | `NAME is not in the sudoers file.` |
 
-Five rules follow, and they are not optional:
+Six rules follow, and they are not optional:
 
 - **The name is never an option.** `su -s /bin/sh -c 'exec /usr/bin/recweb
   session' -- NAME`, with NAME matching `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}`.
@@ -93,6 +93,14 @@ Five rules follow, and they are not optional:
   no `DynamicUser`, no `SystemCallFilter`, `Protect*`, `Private*` or
   `Restrict*`. The helpers would inherit those too, and Recipe would break.
 - Run both with `LC_ALL=C`, so the words above are the words that come.
+- **The listening socket stays with recweb.** systemd hands it over without
+  close-on-exec, so set that at once and remove `LISTEN_FDS`, `LISTEN_PID` and
+  `LISTEN_FDNAMES`. Otherwise a signed-in person's helper holds port 9090 and
+  can answer other people's sign-ins. (Seen happening on 2026-12-13.)
+
+An account of LDAP or SSSD signs in when the system's PAM rules for `su` let it.
+Its name, home and shell come from `getent`, because a static program reads only
+`/etc/passwd`.
 
 Not possible this way: changing an expired password, or a second factor. Say so
 in the message; the person can use SSH.
@@ -127,7 +135,7 @@ helper, first line   {"hello":1,"user":"mira","uid":1000,"root":false}
 ask                  {"id":7,"op":"recipe.installed","args":{"place":"everyone"}}
 answer               {"id":7,"ok":{…}}
 answer, failed       {"id":7,"error":{"kind":"refused","text":"…","command":"recab copy …","code":21}}
-pushed               {"watch":"r-…","lines":[…]}
+pushed               {"watch":12,"lines":[…]}
 ```
 
 Besides the operations of 3.2 the helper takes these. The server sends them; no
@@ -137,10 +145,11 @@ request from a browser names them.
 | --- | --- |
 | `admin.on` `{password}`, `admin.off` | `{}` |
 | `runs.list` | the `run.json` of each, with `end` when there is one and `running` true while its lock is held |
-| `run.follow` `{id,from}`, `run.unfollow` `{id}` | `{}`, then `{"watch":ID,"lines":[…]}` and at last `{"watch":ID,"end":{…}}` |
+| `run.follow` `{id,from,watch}`, `run.unfollow` `{watch}` | `{}`, then `{"watch":N,"lines":[…]}` and at last `{"watch":N,"end":{…}}`. `watch` is a number the server picks for each stream: two streams that follow one run each get it from their own `from` |
 | `run.stop` `{id}` | `{}` |
-| `term.open` `{cols,rows}` | `{"term":3}`, then `{"term":3,"data":…}`, `{"term":3,"busy":true}` when another program than the shell has the terminal, `{"term":3,"end":CODE}` |
+| `term.open` `{cols,rows}` | `{"term":3}` before anything else about it, then `{"term":3,"data":…}`, `{"term":3,"busy":true}` when another program than the shell has the terminal, `{"term":3,"end":CODE}` |
 | `term.write` `{term,data}`, `term.size` `{term,cols,rows}`, `term.close` `{term}` | `{}` |
+| `term.ack` `{term,bytes}` | `{}`. So many bytes went to the page. The helper stops reading the shell while more than 256 KiB are on the way, so endless output fills nobody's memory and Ctrl+C is felt |
 
 `kind` is one of `bad-password`, `not-allowed`, `needs-admin` (also recab's class
 `permission`, exit 13), `refused` (exit 21), `failed`, `bad-request`, `gone`. `text` is the command's own words
@@ -193,7 +202,7 @@ that name.
 | `release.known` | `/var/lib/recupdate/available.json` and `/usr/lib/levitate/release.json`, combined as `ReleaseCheck::useFiles` in `gui/kit/release.cpp` does | Person | JSON |
 | `release.apply` | `recupdate apply --json` | Root | run, events on **stdout**, cannot be stopped |
 | `system.about` | host name, `/etc/os-release`, one root or two, uptime, memory, load, failed services | Person | JSON |
-| `system.who` | who else is signed in (`who`) | Person | JSON |
+| `system.who` | every terminal session of the machine, from the utmp file | Person | JSON |
 | `system.restart` | `/sbin/reboot` | Root | JSON |
 | `services.list` | `systemctl list-units --type=service --all --output=json` joined with `list-unit-files` | Person | JSON |
 | `services.do` start, stop, restart, enable, disable | `systemctl ACTION -- UNIT` | Root | JSON |
@@ -210,7 +219,7 @@ The types of the arguments: `place` is `"me"` or `"everyone"`. `names` is a list
 `open` are true or absent (`open` also false). `recipe.cleanup` takes `what` =
 `"downloads"` or `"build"`. `recipe.source-add` takes `address` or `folder`.
 `services.do` takes `action` and `unit`. `logs.read`: `priority` 0 to 7, `since`
-in journalctl's own form, `before` or `after` a cursor, for older or newer lines.
+in journalctl's own form or `"boot"` for this start-up, `before` or `after` a cursor, for older or newer lines.
 
 Answers that are a command's JSON pass through unchanged. These are recweb's own:
 
@@ -218,14 +227,14 @@ Answers that are a command's JSON pass through unchanged. These are recweb's own
 system.about    {"host":"basalt","os":{"id":"emberos","name":"EmberOS","version":"1.0"},"roots":2,"kernel":"…",
                  "uptime_secs":0,"load":[0,0,0],"cpus":4,"memory":{"total":0,"available":0},
                  "swap":{"total":0,"free":0},"failed":["smartd.service"]}
-system.who      {"others":[{"user":"mira","from":"10.0.0.4","since":"…"}]}
+system.who      {"others":[{"user":"mira","line":"pts/1","from":"10.0.0.4","since":0}]}
 services.list   {"available":true,"services":[{"unit":"sshd.service","description":"…","active":"active","sub":"running",
                  "enabled":"enabled","carries_page":false}]}
 logs.read       {"available":true,"partial":false,"lines":[{"cursor":"…","at":0,"priority":6,"unit":"sshd.service","text":"…"}]}
 disks.read      {"disks":[…lsblk's tree…],"mounts":[{"source":"…","type":"ext4","target":"/var","size":0,"used":0,"free":0}]}
 network.read    {"links":[{"name":"enp1s0","state":"UP","mac":"…","addresses":["10.0.0.2/24"]}],"gateway":"10.0.0.1",
                  "firewall":{"available":true,"zone":"public","open":[{"kind":"service","name":"ssh","ports":["22/tcp"],
-                 "carries_page":false}]}}
+                 "carries_page":false}],"zones":[{"zone":"public","default":true,"interfaces":["enp1s0"],"open":[…]}]}}
 release.known   {"installed":{…the release file…},"check":{…available.json as `recupdate check --json` writes it…}}
 ```
 
@@ -234,6 +243,15 @@ release.known   {"installed":{…the release file…},"check":{…available.json
 `/var/lib/recupdate/available.json` (absent when no check has written one). It
 merges nothing; the pages read the check's own `available`, `installed`,
 `automatic` and `channel` fields, as `ReleaseCheck::useFiles` does.
+
+`system.who` also lists the asking person's own consoles and SSH sessions; a
+sign-in to recweb is not in it. `firewall.zone` and `open` are the active zone
+of the default route, `zones` are all active ones. `disks.read` and
+`network.read` carry `why` and `links_why` when `lsblk` or `ip` failed.
+
+Every JSON a command prints carries its form: Recipe's and recab's as
+`schema_version`, recupdate's and the release files' as `schema`. Each read
+expects one number, and another one, or none, is an error that names what came.
 
 Sizes are bytes, times are Unix seconds. `logs.read` lists oldest first. The
 server adds `port_used`, from the request's `Host`, to the arguments of
@@ -249,7 +267,9 @@ carries it.
 `recweb run` gets its task as one JSON line on standard input (title, argument
 list, where the events come, whether it can be stopped) from the helper that
 starts it. It makes the folder, detaches, and the helper answers
-`{"ok":{"run":"r-<time>-<random>"}}`.
+`{"ok":{"run":"r-<time>-<random>"}}`, or the reason as `{"error":"…"}` when
+the folder or its files cannot be made. The command starts in `/`: in a folder
+that holds a file called like a program, Recipe would take that file.
 
 | | Root's runs | A person's runs |
 | --- | --- | --- |
@@ -259,7 +279,7 @@ starts it. It makes the folder, detaches, and the helper answers
 | --- | --- |
 | `run.json` | `id`, `op`, `args`, `title`, `command` (for showing), `user`, `started`, `stoppable`. Locked (`flock`) while the run lives |
 | `output.jsonl` | one line per line of the command: `{"n":12,"at":…,"event":{…}}` for a JSON event, `{"n":13,"at":…,"text":"…"}` for anything else. At most 16 MiB; then one line says it was cut |
-| `end.json` | `code` or `signal`, `ended`, and `answer`: the result the command printed |
+| `end.json` | `code` or `signal`, `ended`, and `answer`: the result the command printed. A command that could not be started ends with code 127 |
 | `control` | a socket. `stop` closes the command's standard input; for a person's own run it also sends SIGTERM |
 
 Not under `/run`, which a restart empties, and not under `/var/lib/recweb`, which
@@ -271,7 +291,9 @@ failure. Say that, and do not guess how it ended. Keep the newest 50.
 What the events mean: `gui/kit/run.h` and `run.cpp`. The parts people get wrong:
 `{"event":"stoppable","value":false,"part":…,"seconds":N}` switches Stop off for
 a while; a run that finished although Stop was pressed shows its real result; a
-stopped run is not a failed run.
+stopped run is not a failed run. Recipe sends `stoppable`; recab does not (seen
+with the real one, 2026-12-13), so for `recab.update` the page knows it from
+the step: from step 4 on there is no Stop.
 
 ### 3.4 Between browser and server
 
@@ -297,9 +319,12 @@ one of `emberos`, `levitateos`, `acornos`.
 An answer is the value itself, or `{"error":{…}}` as in 3.1 with 400, 401, 403
 (`needs-admin`, `not-allowed`), 409 (`refused`), 410 or 500.
 
-Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`; every
+Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`; each
+request is answered only with the method of the table above (a `GET` that signs
+out or turns something off would escape the `Origin` check); every
 `POST` and the WebSocket must carry an `Origin` equal to the host asked for;
-requests and header lines have limits and time limits. A request the page makes
+a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they
+arrive within 15 seconds (30 with the body); at most 256 connections are open. A request the page makes
 by itself (reading again after a run, on coming back to the tab) carries
 `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback
 without TLS the cookie has no `Secure`, and only the hosts `localhost`,
@@ -334,24 +359,32 @@ export const page = {
   async read(params) {},          // returns data; a thrown error becomes the problem panel with "Try again"
   draw(data, params) {},          // returns one element
   leave() {},                     // optional: end timers, sockets
+  async canLeave() {},            // optional: false keeps the person here (a program runs in the terminal)
+  holds() {},                     // optional: true while a question is open, so the page is not read again by itself
+  forget() {},                    // optional: another person signed in; drop what was remembered
 };
 ```
+
+The frame asks `canLeave()` before it leaves for another address, by a link,
+Back, a typed address, `go()` or Sign out. When the answer is no it steps the
+history back, so that Back still works afterwards, and nothing is ended before
+the answer.
 
 What the kit and `api.js` export. Brief 0 writes the empty functions, brief 3
 fills them, briefs 4 to 6 use them as given here.
 
 | File | Exports |
 | --- | --- |
-| `api.js` | `ask(op, args)`, `change(op, args)` → the answer or `{run}`, `follow(id, from, onLine)` → a promise of `end`, `stop(id)`, `runs()`, `openTerminal()` → the WebSocket. Failures throw `Refusal` with `kind`, `text`, `command`, `code` |
+| `api.js` | `ask(op, args)`, `change(op, args)` → the answer or `{run}`, `follow(id, from, onLine, signal)` → a promise of `end`, `stop(id)`, `runs()`, `openTerminal()` → the WebSocket. Failures throw `Refusal` with `kind`, `text`, `command`, `code` |
 | `kit/dom.js` | `el(tag, attributes, ...children)`; `on…` attributes are listeners, strings become text |
 | `kit/frame.js` | `go(path)`, `setStatus(text)`, `flash(text)`, `setBadge(path, number)`, `readAgain()` |
 | `kit/panel.js` | `panel(title, {tone}, ...children)` with tone `plain`, `on`, `open`, `ready`, `wrong`; `facts([[name, value]])`; `button(text, {main, off, onPress})`; `problem(error, again)`; `copyForAgent(textOf)` |
 | `kit/table.js` | `table(columns, rows, {label, chosen, onChoose})` |
 | `kit/steps.js` | `mark(state, number)` with state `wait`, `run`, `done`, `skip`, `fail`; `plan(programs)`; `sequence(steps)`; `bar(part)` |
 | `kit/before.js` | `before({title, lead, happens, command, go, onGo, onCancel})` |
-| `kit/run.js` | `runView(ids, {onEnd})`: plan, progress, Stop, output, result |
+| `kit/run.js` | `runView(ids, {onEnd})`: plan, progress, Stop, output, result; `leave()` ends its follows |
 | `kit/release.js` | `releaseCard(known, {go, onGo, onCheck})`, `releaseRun(id, {onEnd})` |
-| `kit/words.js` | `bytes(n)`, `when(seconds)`, `since(seconds)`, `list(names)` |
+| `kit/words.js` | `bytes(n)`, `when(seconds)`, `since(seconds)`, `list(names)`, and what the Recipe pages share: `readPlaces()`, `placesOf()`, `marksOf()`, `qualified()`, `programPath()` |
 
 - **`kit/dom.js` makes elements with text nodes. `innerHTML` is not used
   anywhere.** Recipe text, log lines and command output come from outside.
@@ -360,8 +393,9 @@ fills them, briefs 4 to 6 use them as given here.
 - `kit/before.js` is the page before a change: title, what happens, the command,
   Cancel and the go button. `kit/run.js` draws any run from its events. Both have
   the shape of their namesakes in `gui/kit`.
-- A page is read when opened, on "Read again", when the browser tab comes back,
-  and after a run ends.
+- A page is read when opened, on "Read again", when the browser tab comes back
+  after 20 seconds or more, and after a run ends; never while a question is open
+  or text is being typed.
 
 ## 4. Order
 
@@ -429,7 +463,8 @@ The part that must not be wrong. Section 2 is the specification, 3.1, 3.3 and
 - **Server.** Systemd socket or `--bind`. HTTPS with `rustls` on every address
   except loopback. The certificate is `/var/lib/recweb/server.{crt,key}`; without
   one, make one for the host name and its addresses, valid for two years, made
-  again when it has expired. Plain HTTP on the TLS port answers with a redirect.
+  again at the next start when it has expired. One that recweb did not make is
+  used and never replaced, expired or not. Plain HTTP on the TLS port answers with a redirect.
 - **Signing in.** As in section 2. Refuse `root` ("Sign in as yourself, then
   turn on administrator access"). Refuse to serve at all when recweb itself runs as root. One attempt at a time per account,
   two seconds before a refusal is told, and at most ten at once. Log account,
@@ -536,6 +571,9 @@ pages. The words are in `gui/recipe/src/{pages,storage,sources,sourceview}.cpp`.
   Programs whose changes Recipe does not know are included, as in the app, and
   named as such beside the button. The run for everyone is asked for first; if
   the person cancels the password, nothing starts.
+  Both runs go at the same time. The app runs them one after the other, but
+  there the window that starts the second one stays open; here it would be lost
+  with the browser tab (REQ-12). Stop on their page stops both, as in the app.
 - `pages/run.js` is the page of every run. When the run's `op` is `recab.update`
   or `release.apply` it draws `releaseRun` from `kit/release.js` (brief 5),
   otherwise `runView`.
@@ -566,6 +604,18 @@ Screens: `Roots`, `BeforeRelease`, `ReleaseRun`, `ReleaseDone`, `BeforeRestart`,
   other root are written again by Recipe. The app still says otherwise (brief 8).
 
 **Check:** `node --check`.
+
+**Seen with the real programs on 2026-12-13** (roots A and B on a disk of its
+own, in a container with real systemd): status, copy, update to a newer signed
+release, the new root started and kept, settings reset and restore, and
+programs installed and removed, all through recweb. What differs from what the
+stand-ins said: `other_changed` in recab's status comes only from recab's own
+record, so a root changed by hand is known from the refusal's words, as in the
+Recab app; `recab keep --json` answers JSON; a failed copy says why in
+`message`. Not possible there, for want of UEFI firmware: starting the other
+root once, cancelling that, and the whole of `recupdate apply` (it asks for the
+firmware's boot variables before it does anything). Those need a machine or a
+VM.
 
 ### Brief 6. Server pages and terminal
 
@@ -688,9 +738,14 @@ closed until question 1 is answered.
 Publishing the archive and building an image each need the owner's yes. Until
 then this is written and unbuilt, and the report says so.
 
-**Check on a real system:** whether the session started by `su` stays alive when
-`recweb.service` stops (`KillMode=process`, and `pam_systemd` moving it to a
-session of its own). It was not tried.
+**Tried on 2026-12-13** in a container with real systemd over this machine's
+files: the socket starts the service, `pam_systemd` moves the helpers and the
+runs into the person's own session scope, stopping the service leaves the runs
+going to their end, and the next connection starts recweb again and finds them.
+Not tried: the same on a built EmberOS image.
+
+The static build needs `CC_x86_64_unknown_linux_musl=gcc` (for `ring`), which
+`distro/builder/src/recipe/ginux.rs` already sets for Ginux.
 
 ### Brief 11. AcornOS
 

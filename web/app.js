@@ -8,10 +8,14 @@
 
 import { add, el, modal } from "./kit/dom.js";
 import { button, problem } from "./kit/panel.js";
+import { marksOf, readPlaces } from "./kit/words.js";
 import * as api from "./api.js";
 
 const LOOK_KEY = "recweb.look";
 const DEFAULT_PATH = "/installed";
+// The page reads again on coming back to the tab only after this long away,
+// as the desktop apps do.
+const AWAY_SECONDS = 20;
 
 // The pages, and the design's screens they are: Browse, Installed, Program,
 // Remove, Sources, Storage, Running; Roots and Updater; the server's own.
@@ -71,8 +75,16 @@ const state = {
   body: null,
   main: null,
   statusEl: null,
+  slot: null,
+  limited: null,
+  typed: false,
+  awayAt: 0,
+  lastUser: undefined,
+  loaded: new Set(),
   said: null,
   lookButton: null,
+  againButton: null,
+  focusFirst: false,
   accessButton: null,
   whoLabel: null,
   outButton: null,
@@ -83,7 +95,6 @@ const state = {
   closeVeil: null,
   railLinks: [],
   badges: new Map(),
-  limitedPanels: [],
   route: null,
   params: null,
   page: null,
@@ -100,7 +111,7 @@ const state = {
 
 function systemLook() {
   const hello = state.hello || {};
-  const id = hello.look || (hello.os && hello.os.id) || "emberos";
+  const id = hello.look || "emberos";
   return Object.prototype.hasOwnProperty.call(LOGOS, id) ? id : "emberos";
 }
 
@@ -108,14 +119,14 @@ function hostWords() {
   const hello = state.hello || {};
   const os = hello.os || {};
   return {
-    host: hello.host || hello.hostname || "this server",
+    host: hello.host || "this server",
     name: os.name || "",
     version: os.version || "",
   };
 }
 
 function signedInNow() {
-  return !!(state.hello && (state.hello.signed_in || state.hello.signedIn));
+  return !!(state.hello && state.hello.signed_in);
 }
 
 function twoRoots() {
@@ -138,6 +149,15 @@ function mode() {
 function paintLook() {
   if (state.root) state.root.className = `rw rel ${systemLook()} ${mode()}`;
   if (state.lookButton) state.lookButton.textContent = mode() === "light" ? "Dark look" : "Light look";
+  paintCanvas();
+}
+
+// What shows around and under the page (overscroll, scrollbars) is the look's
+// own surface, whatever the system prefers.
+function paintCanvas() {
+  const html = document.documentElement;
+  html.style.colorScheme = mode();
+  if (state.root) html.style.background = getComputedStyle(state.root).getPropertyValue("--surface");
 }
 
 function setMode(next) {
@@ -165,8 +185,8 @@ function lock(unlocked) {
   );
 }
 
-function rail() {
-  const nav = el("nav", { class: "rail", "aria-label": "Pages" });
+function rail(label) {
+  const nav = el("nav", { class: "rail", "aria-label": label });
   for (const group of railGroups()) {
     nav.append(el("div", { class: "g" }, group.title));
     for (const [path, title] of group.entries) {
@@ -193,8 +213,8 @@ function railGroups() {
       ],
     },
     {
-      title: "Recab",
-      entries: twoRoots() ? [["/roots", "The two roots"]] : [["/updater", "Updater"]],
+      title: twoRoots() ? "Recab" : "Updater",
+      entries: twoRoots() ? [["/roots", "The two roots"]] : [["/updater", "System release"]],
     },
     {
       title: "Server",
@@ -229,6 +249,11 @@ function build() {
   document.body.textContent = "";
   const words = hostWords();
   const root = el("div", { class: `rw rel ${systemLook()} ${mode()}` });
+  const skip = el("a", { class: "skiplink", href: "#" }, "Skip to the page");
+  skip.addEventListener("click", (event) => {
+    event.preventDefault();
+    state.main.focus();
+  });
   state.root = root;
   state.railLinks = [];
 
@@ -247,7 +272,7 @@ function build() {
   const access = el("button", { class: "acc", type: "button" });
   access.addEventListener("click", () => {
     if (state.admin) askToTurnOff();
-    else askForAdmin().catch(() => {});
+    else turnOnAndRead();
   });
 
   const who = el("span", { class: "who" });
@@ -256,15 +281,24 @@ function build() {
 
   const header = el("header", { class: "top" }, id, el("span", { class: "sp hp" }), running, access, who, out);
 
-  const menuRail = rail();
+  const menuRail = rail("Pages menu");
   const menu = el("details", { class: "mbtn" }, el("summary", {}, "Pages"), menuRail);
 
-  const main = el("main", { class: "page" });
-  const body = el("div", { class: "body" }, rail(), main);
+  // The Limited notice is the frame's own and stays when a page draws again;
+  // the page goes into the slot beneath it.
+  const limited = limitedNotice();
+  const slot = el("div", { class: "slot" });
+  const main = el("main", { class: "page", id: "page", tabindex: "-1" }, limited, slot);
+  // Text typed into a field of the page is not thrown away by a read of its own.
+  main.addEventListener("input", () => {
+    state.typed = true;
+  });
+  const body = el("div", { class: "body" }, rail("Pages"), main);
 
   const said = el("span", { role: "status", "aria-live": "polite" });
   const again = el("button", { type: "button" }, "Read again");
-  again.addEventListener("click", () => readAgain(false));  const lookButton = el("button", { type: "button" });
+  again.addEventListener("click", () => readAgain(false));
+  const lookButton = el("button", { type: "button" });
   lookButton.addEventListener("click", () => setMode(mode() === "light" ? "dark" : "light"));
   const release = el("a", { href: `#${twoRoots() ? "/roots" : "/updater"}` }, "Check for updates");
   const status = el("footer", { class: "status" }, said, again, el("span", { class: "sp" }), release, lookButton);
@@ -272,13 +306,15 @@ function build() {
   const gate = buildGate();
   const veil = el("div", { class: "veil", hidden: true });
 
-  root.append(header, menu, body, status, gate, veil);
+  root.append(skip, header, menu, body, status, gate, veil);
   document.body.append(root);
 
   state.header = header;
   state.menu = menu;
   state.body = body;
   state.main = main;
+  state.slot = slot;
+  state.limited = limited;
   state.statusEl = status;
   state.said = said;
   state.lookButton = lookButton;
@@ -333,6 +369,8 @@ function buildGate() {
       await api.signIn(user.value.trim(), password.value);
       password.value = "";
       state.hello = await api.hello();
+      // The form is gone: the focus goes to the first page's heading.
+      state.focusFirst = true;
       render();
     } catch (failure) {
       error.textContent = signInProblem(failure);
@@ -361,6 +399,7 @@ function signInProblem(failure) {
 }
 
 async function signOut() {
+  if (!(await mayLeave())) return;
   try {
     await api.signOut();
   } catch {
@@ -377,9 +416,17 @@ async function signOut() {
 
 // ---- administrator access ---------------------------------------------------
 
-function openVeil(content, { onEscape } = {}) {
+// What is behind a question cannot be reached while it is open.
+function behind() {
+  return [state.header, state.menu, state.body, state.statusEl].filter(Boolean);
+}
+
+// `onForced` is called when the frame closes the question from outside (the
+// page is built again, or the server went away): whoever waits on it is told.
+function openVeil(content, { onEscape, onForced } = {}) {
   const veil = state.veil;
   if (!veil) return { close() {} };
+  for (const node of behind()) node.inert = true;
   veil.textContent = "";
   // The frame is size-contained, so an absolute veil is placed where the
   // person is looking, and the page behind it does not scroll away.
@@ -390,14 +437,18 @@ function openVeil(content, { onEscape } = {}) {
   const trap = modal(veil, { onEscape });
   trap.focus(content);
   const close = () => {
+    for (const node of behind()) node.inert = false;
     trap.close();
     veil.hidden = true;
     veil.textContent = "";
     veil.style.top = "";
     document.documentElement.style.overflow = "";
-    if (state.closeVeil === close) state.closeVeil = null;
+    state.closeVeil = null;
   };
-  state.closeVeil = close;
+  state.closeVeil = () => {
+    close();
+    if (onForced) onForced();
+  };
   return { close };
 }
 
@@ -440,14 +491,21 @@ function openAdminQuestion() {
       el("label", { class: "lab" }, "Password", password),
       el("p", { class: "dim" }, "Reading pages and changing your own software keep running as you."),
       error,
-      el("div", { class: "row", style: "justify-content:flex-end" }, cancel, on),
+      el("div", { class: "row foot" }, cancel, on),
     );
 
-    const veil = openVeil(ask, { onEscape: () => close(false) });
+    const veil = openVeil(ask, {
+      onEscape: () => close(false),
+      onForced: () => reject(new api.Refusal("cancelled", "Nothing was started.")),
+    });
     let busy = false;
 
     function close(ok) {
       veil.close();
+      // The button that opened this is gone when access is on; the bar's own
+      // button takes the focus then.
+      const gone = !document.activeElement || document.activeElement === document.body;
+      if (gone && state.accessButton && state.accessButton.isConnected) state.accessButton.focus();
       if (ok) resolve();
       else reject(new api.Refusal("cancelled", "Nothing was started."));
     }
@@ -510,7 +568,7 @@ function askToTurnOff() {
         "Changes to this server run as root. It turns off by itself when you sign out, when this session ends, and after 15 minutes without a click.",
       ),
       el("p", {}, "A run that has started finishes either way."),
-      el("div", { class: "row", style: "justify-content:flex-end" }, keep, off),
+      el("div", { class: "row foot" }, keep, off),
     );
 
     const veil = openVeil(ask, {
@@ -518,6 +576,7 @@ function askToTurnOff() {
         veil.close();
         resolve();
       },
+      onForced: resolve,
     });
 
     keep.addEventListener("click", () => {
@@ -554,19 +613,16 @@ function updateBar() {
     );
   }
   if (state.whoLabel) state.whoLabel.textContent = (state.hello && state.hello.user) || "";
-  placeLimited();
+  if (state.limited) state.limited.hidden = !!state.admin || !state.signedIn;
 }
 
 // The design's Limited screen: what limited access means, and the one button
-// that changes it. It sits after the page's own heading, as it does there.
-function placeLimited() {
-  if (!state.main || !state.page) return;
-  for (const node of state.limitedPanels) node.remove();
-  state.limitedPanels = [];
-  if (state.admin) return;
-  const notice = el(
+// that changes it. It belongs to the frame, above the page, so that a page that
+// draws again does not take it away.
+function limitedNotice() {
+  return el(
     "section",
-    { class: "panel" },
+    { class: "panel", hidden: true },
     el(
       "div",
       { class: "row" },
@@ -577,25 +633,10 @@ function placeLimited() {
       ),
       button("Turn on administrator access…", {
         main: true,
-        onPress: () => {
-          askForAdmin().catch(() => {});
-        },
+        onPress: turnOnAndRead,
       }),
     ),
   );
-  const heading = state.main.querySelector(".hd");
-  if (heading) {
-    // After the page's heading and the line or two that belong to it, before
-    // its content: where the design puts it.
-    let anchor = heading;
-    while (anchor.nextElementSibling && anchor.nextElementSibling.matches("p.dim")) {
-      anchor = anchor.nextElementSibling;
-    }
-    anchor.after(notice);
-  } else {
-    state.main.prepend(notice);
-  }
-  state.limitedPanels.push(notice);
 }
 
 // ---- a run in progress, one press away --------------------------------------
@@ -613,7 +654,8 @@ function updateRunning() {
   node.classList.remove("gone");
   const words = state.runs.length === 1 ? "A change is running" : `${state.runs.length} changes are running`;
   const titles = state.runs.map((run) => run.title || run.op || run.id).join("; ");
-  node.replaceChildren(el("span", {}, words));
+  // On a phone the bar has no room for the sentence: it says how many.
+  node.replaceChildren(el("span", { class: "hp" }, words), el("span", { class: "pp" }, `${state.runs.length} running`));
   node.setAttribute("aria-label", `${words}: ${titles}. Go to ${state.runs.length === 1 ? "it" : "them"}.`);
   node.title = titles;
 }
@@ -631,14 +673,43 @@ async function pollRuns() {
   const before = state.runs.length;
   state.runs = active;
   updateRunning();
-  if (before > 0 && active.length === 0 && state.route && state.route.path !== "/run") {
+  if (active.length < before) refreshBadge();
+  if (before > 0 && active.length === 0 && state.route && state.route.path !== "/run" && !holding()) {
     readAgain(true);
   }
+}
+
+// The number on Installed is what Recipe says can be updated, read once after
+// signing in and after every run that ends, wherever the person is.
+async function refreshBadge() {
+  if (!state.signedIn) return;
+  const user = state.hello && state.hello.user;
+  try {
+    const marks = marksOf(await readPlaces({ auto: true }));
+    if (user === (state.hello && state.hello.user) && state.signedIn) {
+      setBadge("/installed", marks.me.length + (marks.everyone ? marks.everyone.length : 0));
+    }
+  } catch {
+    // The Installed page says why Recipe could not answer, when it is opened.
+  }
+}
+
+// Whether a read of the page's own would take something from the person: a
+// question is open, text was typed, a press is under way, or the page says so.
+function holding() {
+  const page = state.page;
+  return (
+    state.closeVeil !== null ||
+    state.typed ||
+    api.pending() > 0 ||
+    Boolean(page && typeof page.holds === "function" && page.holds())
+  );
 }
 
 function startPolling() {
   stopPolling();
   pollRuns();
+  refreshBadge();
   state.pollTimer = setInterval(pollRuns, 5000);
   state.heartbeatTimer = setInterval(heartbeat, 15000);
 }
@@ -652,8 +723,11 @@ function stopPolling() {
 
 // ---- the server going away, and coming back ---------------------------------
 
+let beating = false;
+
 async function heartbeat() {
-  if (state.offline || !state.hello) return;
+  if (state.offline || !state.hello || beating) return;
+  beating = true;
   try {
     const hello = await api.automatic(() => api.hello());
     if (state.saidOffline) {
@@ -661,8 +735,13 @@ async function heartbeat() {
       paintStatus();
     }
     adopt(hello);
-  } catch {
-    goOffline();
+  } catch (error) {
+    // A 401 means the server answered and the session is gone: the sign-in
+    // page, not the waiting screen.
+    if (error && error.kind === "signed-out") adopt({ ...state.hello, signed_in: false, admin: false });
+    else goOffline();
+  } finally {
+    beating = false;
   }
 }
 
@@ -675,7 +754,7 @@ function noticeFailure() {
 
 function adopt(hello) {
   const before = state.hello || {};
-  const beforeSigned = !!(before.signed_in || before.signedIn);
+  const beforeSigned = !!before.signed_in;
   state.hello = hello;
   if (signedInNow() !== beforeSigned || before.user !== hello.user || before.roots !== hello.roots) {
     render();
@@ -700,7 +779,7 @@ async function goOffline() {
   document.body.textContent = "";
   const root = el(
     "div",
-    { class: `rw rel ${mode()}` },
+    { class: `rw rel ${systemLook()} ${mode()}` },
     el(
       "div",
       { class: "gate" },
@@ -713,10 +792,18 @@ async function goOffline() {
     ),
   );
   document.body.append(root);
+  state.root = root;
+  paintCanvas();
   document.title = "Waiting for the server";
 
+  const gone = Date.now();
+  let longAgo = false;
   while (state.offline) {
     await sleep(2000);
+    if (!longAgo && Date.now() - gone > 5 * 60 * 1000) {
+      longAgo = true;
+      root.querySelector(".ask").append(el("p", {}, "It has been away for more than 5 minutes. Look at the server itself: is it powered on and on the network? On its console, run: systemctl status recweb"));
+    }
     try {
       const hello = await api.automatic(() => api.hello());
       state.offline = false;
@@ -753,6 +840,7 @@ function parseHash() {
     place: query.get("place") || "",
     runs: first.split(",").filter(Boolean),
     raw,
+    auto: false,
   };
   // Every query key is also a name on the params, for ?unit=… and its kind.
   for (const [key, value] of query) {
@@ -769,13 +857,58 @@ function decode(text) {
   }
 }
 
-export function go(path) {
+export async function go(path) {
   const next = `#${String(path).startsWith("/") ? path : `/${path}`}`;
-  if (location.hash === next) {
-    if (state.signedIn) show(parseHash(), false);
-  } else {
+  if (location.hash !== next) {
+    // The address changes, and the frame asks before it leaves (see below).
     location.hash = next;
+  } else if (state.signedIn && (await mayLeave())) {
+    show(parseHash(), false, true);
   }
+}
+
+// ---- leaving a page that asks first -------------------------------------------
+//
+// A page may say canLeave(): a promise of whether it may be left now (a shell
+// with a program running in it asks the person). The frame asks it before it
+// leaves for another address, however the person got there: a link, Back, a
+// typed address, go(), or Sign out. When the answer is no, the address goes
+// back to where it was by a step through the history, so that Back still works
+// afterwards, and nothing was ended before the answer.
+
+async function mayLeave() {
+  const page = state.page;
+  if (!page || typeof page.canLeave !== "function") return true;
+  if (asking) return false;
+  asking = true;
+  try {
+    return await page.canLeave();
+  } finally {
+    asking = false;
+  }
+}
+
+async function onHashChange() {
+  if (skip > 0) {
+    skip -= 1;
+    return;
+  }
+  if (!state.signedIn || asking) return;
+  if (!history.state || typeof history.state.n !== "number") history.replaceState({ n: entry + 1 }, "");
+  const here = history.state.n;
+  const route = parseHash();
+  const changed = state.route && route.raw !== state.route.raw;
+  if (changed && !(await mayLeave())) {
+    // Back to the entry the person was on, by the way they came.
+    const step = (history.state && typeof history.state.n === "number" ? history.state.n : here) - entry;
+    if (step !== 0) {
+      skip += 1;
+      history.go(-step);
+    }
+    return;
+  }
+  entry = here;
+  show(parseHash(), false, true);
 }
 
 // The status line: what was read and when, unless a page says something of
@@ -811,6 +944,17 @@ export function flash(text) {
       paintStatus();
     }, 4000);
   }
+}
+
+export function adminIsOn() {
+  return !!state.admin;
+}
+
+// What the page showed without administrator access may read differently with it.
+function turnOnAndRead() {
+  askForAdmin().then(() => {
+    if (state.route && state.route.path !== "/run") readAgain(true);
+  }, () => {});
 }
 
 export function setBadge(path, count) {
@@ -850,8 +994,29 @@ function leavePage() {
   }
 }
 
+// What one person's pages remember (a typed search, a chosen row, upstream's
+// answers) and the number on Installed are not kept for the next person.
+function forgetPages() {
+  for (const page of state.loaded) {
+    if (typeof page.forget === "function") page.forget();
+  }
+  state.badges.clear();
+  for (const entry of state.railLinks) paintBadge(entry, 0);
+}
+
+// A run is the page of what it changed: its page says which (setRail).
+export function setRail(path) {
+  state.railPath = path;
+  if (state.route) markRail(state.route);
+}
+
 function markRail(route) {
-  const same = route.path === "/run" || route.path === "/program" ? "/installed" : route.path;
+  let same = route.path;
+  if (route.path === "/run") same = state.railPath || "/installed";
+  // A program is found in Browse, unless the person came from Installed.
+  else if (route.path === "/program") same = state.cameFrom === "/installed" ? "/installed" : "/browse";
+  // One root has no page of two roots: its release is the updater's.
+  if (!state.railLinks.some((entry) => entry.path === same) && same === "/roots") same = "/updater";
   for (const entry of state.railLinks) {
     const on = entry.path === same;
     entry.link.classList.toggle("on", on);
@@ -863,31 +1028,52 @@ function markRail(route) {
 }
 
 function setTitle(route) {
-  const heading = state.main && state.main.querySelector("h1");
+  const heading = state.slot && state.slot.querySelector("h1");
   const words = heading && heading.textContent ? heading.textContent.trim() : "";
   document.title = words || route.path.slice(1) || "recweb";
 }
 
 function failWith(error, route) {
-  if (!state.main) return;
-  state.main.textContent = "";
-  state.main.append(problem(error, () => show(route, true)));
+  if (!state.slot) return;
+  const kept = state.slot.contains(document.activeElement);
+  state.slot.replaceChildren(problem(error, () => show(route, true)));
   setTitle(route);
+  // What the person reads next is the problem, not the page that was there.
+  if (state.focusFirst || kept || !document.activeElement || document.activeElement === document.body) {
+    state.focusFirst = false;
+    const heading = state.slot.querySelector("h1, h2");
+    if (heading) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }
+  }
 }
 
-async function show(route, auto) {
+// Show the page of `route`. `auto` is a read the page makes by itself, which
+// is not use of administrator access. `moved` is a change of page by a click:
+// then the focus goes to the page's heading.
+async function show(route, auto, moved = false) {
   if (!state.signedIn) return;
   const token = ++state.seq;
+  const again = Boolean(state.route && state.route.raw === route.raw);
+  const scroll = window.scrollY;
   leavePage();
   state.statusText = "";
   paintStatus();
+  if (state.route && state.route.path !== "/program" && state.route.path !== "/run") state.cameFrom = state.route.path;
+  if (route.path !== "/run") state.railPath = "";
   state.route = route;
+  route.params.auto = auto;
   state.params = route.params;
+  state.typed = false;
   markRail(route);
   // The terminal has nothing to read again.
   if (state.againButton) state.againButton.hidden = route.path === "/terminal";
-  state.main.textContent = "";
-  state.main.append(el("p", { class: "dim" }, "Reading…"));
+  // A page read again keeps its focus if it can: when the page is drawn anew
+  // and the focus was in it, the heading takes it, unless the page set it.
+  const hadFocus = again && state.slot.contains(document.activeElement) && document.activeElement !== state.slot;
+  // A page read again stays on the screen until the new one is ready.
+  if (!again) state.slot.replaceChildren(el("p", { class: "dim" }, "Reading…"));
 
   let module;
   try {
@@ -902,6 +1088,7 @@ async function show(route, auto) {
 
   const page = module.page || module;
   state.page = page;
+  state.loaded.add(page);
   let data;
   try {
     const read = typeof page.read === "function" ? () => page.read(route.params) : () => undefined;
@@ -913,11 +1100,11 @@ async function show(route, auto) {
   }
   if (token !== state.seq) return;
 
-  state.main.textContent = "";
   statusFromPage = false;
   try {
     const drawn = typeof page.draw === "function" ? page.draw(data, route.params) : undefined;
-    if (drawn !== undefined && drawn !== null) add(state.main, drawn);
+    state.slot.replaceChildren();
+    if (drawn !== undefined && drawn !== null) add(state.slot, drawn);
   } catch (error) {
     failWith(error, route);
     return;
@@ -926,8 +1113,21 @@ async function show(route, auto) {
     state.statusText = readStatus(data);
     paintStatus();
   }
-  placeLimited();
   setTitle(route);
+  if (again) window.scrollTo(0, scroll);
+  const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+  if (moved || state.focusFirst || (lost && (hadFocus || !again))) focusHeading();
+  state.focusFirst = false;
+}
+
+// A change of page by a click moves the focus to its heading, and the screen
+// reader reads it.
+function focusHeading() {
+  const heading = state.slot && state.slot.querySelector("h1");
+  const target = heading || state.main;
+  if (!target) return;
+  if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+  target.focus({ preventScroll: true });
 }
 
 function render() {
@@ -936,6 +1136,9 @@ function render() {
   build();
   state.signedIn = signedInNow();
   state.admin = !!(state.hello && state.hello.admin);
+  const user = state.signedIn ? state.hello.user : null;
+  if (user !== state.lastUser) forgetPages();
+  state.lastUser = user;
 
   const hide = !state.signedIn;
   state.gate.hidden = !hide;
@@ -959,32 +1162,45 @@ function render() {
 
   updateBar();
   startPolling();
-  show(parseHash(), false);
+  show(parseHash(), false, false);
 }
 
 // ---- starting ---------------------------------------------------------------
 
 api.onNeedsAdmin(askForAdmin);
 api.onOffline(noticeFailure);
+api.onSignedOut(heartbeat);
 
-window.addEventListener("hashchange", () => {
-  if (state.signedIn) show(parseHash(), false);
-});
+window.addEventListener("hashchange", onHashChange);
 
+// Coming back to the tab: the page is read again only after AWAY_SECONDS or
+// more, as the apps do, and never over something the person is in the middle of.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || !state.signedIn) return;
+  if (document.hidden) {
+    state.awayAt = Date.now();
+    return;
+  }
+  if (!state.signedIn) return;
+  const away = (Date.now() - state.awayAt) / 1000;
   heartbeat();
   pollRuns();
-  if (state.route && state.route.path !== "/run" && state.route.path !== "/terminal") {
+  if (away >= AWAY_SECONDS && state.route && state.route.path !== "/run" && state.route.path !== "/terminal" && !holding()) {
     readAgain(true);
   }
 });
 
 window.addEventListener("recweb:run-end", () => {
   pollRuns();
+  refreshBadge();
 });
 
-if (!location.hash) history.replaceState(null, "", `#${DEFAULT_PATH}`);
+// The state a page that asks first needs: the number of the history entry the
+// person is on (a link makes entries that carry none until the frame has seen
+// them), and the hash changes that are the frame's own step back.
+let asking = false;
+let entry = history.state && typeof history.state.n === "number" ? history.state.n : 0;
+let skip = 0;
+history.replaceState({ n: entry }, "", location.hash || `#${DEFAULT_PATH}`);
 
 async function boot() {
   try {
@@ -997,3 +1213,4 @@ async function boot() {
 }
 
 boot();
+

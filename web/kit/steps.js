@@ -103,9 +103,9 @@ export function sequence(steps) {
 }
 
 // bar(0.38); a number above 1 is read as a percentage.
-export function bar(part) {
+export function bar(part, warn = false) {
   const percent = percentOf(part);
-  return el("div", { class: "bar", role: "img", "aria-label": `Progress: ${percent}%` }, el("i", { style: `width:${percent}%` }));
+  return el("div", { class: warn ? "bar warn" : "bar", role: "img", "aria-label": `Progress: ${percent}%` }, el("i", { style: `width:${percent}%` }));
 }
 
 export function percentOf(part) {

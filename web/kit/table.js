@@ -13,7 +13,8 @@ function words(cell) {
 }
 
 export function table(columns, rows, { label, chosen, onChoose } = {}) {
-  const box = el("div", { class: "tw" });
+  // A wide table scrolls inside its frame, so the frame can be reached by keyboard.
+  const box = el("div", { class: "tw", tabindex: "0", role: "region", "aria-label": label || "Table" });
   const node = el("table", { class: "t" });
   if (label) node.setAttribute("aria-label", label);
 

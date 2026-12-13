@@ -3,6 +3,8 @@
 .rw.emberos.light{--surface:#E6DBDA;--raised:#EFE6E5;--sunken:#D9CBC9;--text:#241416;--dim:#543E40;--mute:#62494C;--rule:#C2AFAF;--hair:#D1C2C1;--accent:#6D282E;--on-accent:#F2EEE4;--ok:#2F6B3F;--warn:#7F5200;--bad:#A32821}
 .rw.levitateos{--surface:#14221A;--raised:#1D2D24;--sunken:#0D1711;--dim:#BAC5B7;--mute:#9AA89D;--rule:#3A4B40;--hair:#2A3B31;--accent:#C7D9BA;--on-accent:#14221A;--band:#214438}
 .rw.acornos{--surface:#1F1711;--raised:#2B2019;--sunken:#150F0A;--dim:#CDBFAE;--mute:#A89886;--rule:#4D3D30;--hair:#382B21;--accent:#E4CBA6;--on-accent:#1F1711;--band:#644532}
+.rw.levitateos.light{--surface:#DDE2D2;--raised:#E8ECDF;--sunken:#CFD6C3;--text:#14221A;--dim:#465047;--mute:#5C6459;--rule:#AEB8A4;--hair:#C6CDB9;--accent:#214438;--on-accent:#F2EEE4;--ok:#2F6B3F;--warn:#7F5200;--bad:#B22F27}
+.rw.acornos.light{--surface:#E6DFCF;--raised:#EFE9DB;--sunken:#D9D1BE;--text:#241A12;--dim:#54483C;--mute:#6B5D4F;--rule:#C2B8A2;--hair:#D0C7B3;--accent:#644532;--on-accent:#F2EEE4;--ok:#2F6B3F;--warn:#7F5200;--bad:#B22F27}
 .rw.light{color-scheme:light}
 .rw,.rw *{box-sizing:border-box}
 .rw{--tint:color-mix(in srgb,var(--text) 8%,var(--surface));--open:#D99A2B;--wrong:#C23B33;--ready:#4FA866;color-scheme:dark;container-type:inline-size;min-height:100vh;display:flex;flex-direction:column;background:var(--surface);color:var(--text);font:14px/1.45 "Noto Sans",system-ui,sans-serif}
@@ -15,7 +17,7 @@
 .rw :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .m{font-family:"Noto Sans Mono",ui-monospace,monospace;font-size:.94em;font-variant-ligatures:none}
 .dim{color:var(--mute)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.sp{flex:1}.nb{white-space:nowrap}.gone{display:none!important}
+.sp{flex:1}.gone{display:none!important}
 
 /* The bar: the web's own part. Which server, who, and whether root is at hand. */
 .top{display:flex;align-items:center;gap:8px 16px;min-height:48px;padding:6px 18px;background:var(--band);color:var(--on-band)}
@@ -38,18 +40,23 @@
 .badge{min-width:22px;padding:1px 7px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:700;text-align:center}
 .mbtn{display:none}
 .page{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px;padding:22px 28px 26px}
-.page>*{max-width:1160px;width:100%}
+.page>*,.slot>*{max-width:1160px;width:100%}
+.slot{display:flex;flex-direction:column;gap:14px;min-width:0}
+.page:focus{outline:none}
 .status{position:sticky;bottom:0;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;min-height:34px;padding:4px 18px;border-top:1px solid var(--hair);background:var(--surface);color:var(--mute);font-size:13px}
 .status button,.status a{display:inline-flex;align-items:center;min-height:24px;padding:0;border:0;background:none;color:var(--text);font:inherit;cursor:pointer}
 
 /* Parts. */
 .b{display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:0 14px;border:1px solid var(--rule);border-radius:3px;background:linear-gradient(color-mix(in srgb,var(--text) 10%,var(--raised)),color-mix(in srgb,var(--text) 4%,var(--raised)));color:var(--text);font:inherit;white-space:nowrap;cursor:pointer}
 .rw .b.p{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 24%,var(--raised));font-weight:600}
-.b[disabled]{color:var(--mute);background:none;border-color:var(--hair);cursor:default}
+.b[disabled],.b[aria-disabled=true]{color:var(--mute);background:none;border-color:var(--hair);cursor:default}
 .f{min-height:32px;min-width:0;padding:0 10px;border:1px solid var(--rule);border-radius:3px;background:var(--sunken);color:var(--text);font:inherit}
 .f::placeholder{color:var(--mute);opacity:1}
 .lab{display:flex;flex-direction:column;gap:5px;color:var(--dim)}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row.foot{justify-content:flex-end}
+.stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+.side{display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0}
 .hd{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 24px;flex-wrap:wrap}
 .hd>div:first-child{flex:1 1 320px}
 .hd p{color:var(--mute);max-width:86ch}
@@ -72,8 +79,8 @@
 .rows .end{justify-self:end;text-align:right}
 .r.br{grid-template-columns:36px minmax(0,1fr) 190px 90px 104px}
 .r.sv{grid-template-columns:minmax(0,1fr) 170px 130px 104px}
-.r.st{grid-template-columns:minmax(0,1fr) 90px 180px}
 .r.need{grid-template-columns:minmax(0,1fr) auto}
+.r.st{grid-template-columns:minmax(0,1fr) 90px 180px}
 .r.disk{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 190px}
 .rows small,.t small{display:block;font-size:inherit;color:var(--dim)}
 
@@ -98,10 +105,11 @@
 .plan span.s,.seq li{display:flex;align-items:center;gap:10px}
 .rw ol.seq{display:flex;flex-direction:column;gap:9px;padding:0;list-style:none}
 .bar{height:6px;border-radius:2px;background:var(--sunken);overflow:hidden}
-.bar i{display:block;height:100%;background:var(--accent)}.bar i.w{background:var(--open)}
+.bar i{display:block;height:100%;background:var(--accent)}
+.bar.warn i{background:var(--warn)}
 .code{padding:10px 12px;border:1px solid var(--sunken);border-radius:3px;background:var(--raised);font:13px/1.55 "Noto Sans Mono",ui-monospace,monospace;white-space:pre;overflow-x:auto;font-variant-ligatures:none}
 .code .ln{display:block;min-height:1.55em}
-.code b{font-weight:600}.code i{font-style:normal;color:var(--mute)}.code u{text-decoration:none;color:var(--ok)}.code s{text-decoration:none;color:var(--bad)}.code em{font-style:normal;color:var(--warn)}
+.code b{font-weight:600}.code i{font-style:normal;color:var(--mute)}.code s{text-decoration:none;color:var(--bad)}.code em{font-style:normal;color:var(--warn)}
 
 /* The two roots. */
 .root h2{font-size:21px;font-weight:600;line-height:1.2}
@@ -125,9 +133,11 @@
 .page{padding:16px 14px 20px}
 .two{grid-template-columns:minmax(0,1fr)}
 .b,.f{min-height:44px}.col{width:100%}.grow{flex:1 1 auto}
-.hp{display:none!important}
+.hp{display:none!important}.rw .top .pp{display:inline}
 .t th,.t td{height:44px}.t tbody button{min-height:44px}.t th{white-space:normal}
 .r.br{grid-template-columns:36px minmax(0,1fr) auto}.r.sv,.r.st{grid-template-columns:minmax(0,1fr) auto}
+.r.disk{grid-template-columns:minmax(0,1fr)}
+.rows>.r>*{min-width:0;overflow-wrap:anywhere}
 .plan{grid-template-columns:repeat(4,auto)}.plan>:nth-child(5n+1){grid-column:1/-1}
 .status{padding:6px 14px}.status button,.status a{min-height:36px}.sticky{position:static}
 .facts{grid-template-columns:86px minmax(0,1fr)}
@@ -138,11 +148,16 @@
 
 @font-face{font-family:"Noto Sans";src:url("/fonts/noto-sans.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
 @font-face{font-family:"Noto Sans Mono";src:url("/fonts/noto-sans-mono.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+html{background:#1E1314;color-scheme:dark}
 html,body{margin:0;min-height:100%}
 [hidden]{display:none!important}
 
-/* Words for the screen reader that the page does not show. */
-.rw .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* The first thing a keyboard reaches: a way past the bar and the pages. */
+.rw .skiplink{position:absolute;left:8px;top:-60px;z-index:30;padding:8px 14px;border-radius:4px;background:var(--surface);color:var(--text);border:2px solid var(--accent)}
+.rw .skiplink:focus{top:8px}
+/* A heading or page the frame moved the focus to is not a control: no ring. */
+.rw [tabindex="-1"]:focus{outline:none}
+.rw .m{overflow-wrap:anywhere}
 
 /* A question over the page stays over the scroll it was asked from: the frame
    is a size container, so a fixed veil would belong to it, not the viewport. */
@@ -156,19 +171,19 @@ html,body{margin:0;min-height:100%}
 .rw .top button.acc.out{border-color:transparent;padding:0 4px;text-decoration:underline;text-underline-offset:3px}
 .rw .top button.acc.run{border-color:color-mix(in srgb,var(--on-band) 55%,transparent)}
 .rw .top button.acc.run span{white-space:nowrap}
+.rw .pp{display:none}
 
 /* A long server name gives way, not the controls: the name is one ellipsized
    line and the access and sign-out controls keep their width at 390 px. */
 .rw .top .id{min-width:0}
-.rw .top .id>span{min-width:0;overflow:hidden}
+.rw .top .id>span{min-width:0;overflow:hidden;display:flex;align-items:baseline}
 .rw .top .id b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rw .top .acc{flex:none}
 
 /* A run's own page, or several of them on one. */
-.rw .runview{display:flex;flex-direction:column;gap:14px}
 .rw .runblock{display:flex;flex-direction:column;gap:14px}
 .rw .runblock+.runblock{padding-top:14px;border-top:1px solid var(--hair)}
-.rw .runblock .col .dim{max-width:26ch;text-align:right}
+.rw .runblock .side .dim{max-width:26ch;text-align:right}
 .rw .runblock .steps{display:flex;flex-direction:column;gap:6px}
 .rw .runblock .result:empty{display:none}
 
@@ -181,8 +196,7 @@ html,body{margin:0;min-height:100%}
 .rw .status .said:empty::before{content:""}
 
 /* The person's own shell. The page sets its size; these are the frame of it. */
-.rw .terminal{display:flex;flex-direction:column;gap:10px;min-height:0}
-.rw .termbox{height:min(72vh,640px);min-height:320px;padding:6px;border:1px solid var(--sunken);border-radius:3px;background:var(--sunken);overflow:hidden}
+.rw .termbox{height:min(70vh,560px);min-height:320px;padding:6px;border:1px solid var(--hair);border-radius:4px;background:var(--sunken);overflow:hidden}
 
 /* Nothing moves when the person asked for less motion. */
 @media (prefers-reduced-motion:reduce){
@@ -191,5 +205,5 @@ html,body{margin:0;min-height:100%}
 
 /* A service's row holds Restart, Stop and Enable or Disable side by side: the
    design's 104px cell is for its one button. */
-.rw .r.sv{grid-template-columns:minmax(0,1fr) 170px 130px auto}
+.rw .r.sv{grid-template-columns:minmax(0,1fr) 170px 130px 264px}
 @container (max-width:760px){.rw .r.sv{grid-template-columns:minmax(0,1fr) auto}}

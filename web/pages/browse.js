@@ -2,57 +2,37 @@
 // Install and Update start at once; an update that asks for more opens the
 // program's page instead.
 
-import { ask, change } from "../api.js";
+import { ask } from "../api.js";
 import { el } from "../kit/dom.js";
-import { button } from "../kit/panel.js";
+import { button, stack } from "../kit/panel.js";
+import { startRun } from "../kit/run.js";
 import { go, flash } from "../kit/frame.js";
+import {
+  categoryTitle,
+  marksOf,
+  mePackages,
+  originName,
+  placesOf,
+  programPath,
+  qualified,
+  readPlaces,
+  systemOnly,
+  titleOf,
+  unavailableLine,
+  updateAsksMore,
+} from "../kit/words.js";
 
 const SOURCE_FILTER = "recweb.browse.source";
 
-const CATEGORIES = {
-  office: "Office",
-  mail: "Mail",
-  chat: "Chat",
-  web: "Web",
-  media: "Media",
-  graphics: "Graphics",
-  development: "Developer tools",
-  games: "Games",
-  utilities: "Utilities",
-  "drivers-codecs": "Drivers and codecs",
-};
-
-const categoryTitle = (id) => CATEGORIES[id] || id || "";
-const shown = (recipe) => (recipe.about && recipe.about.title) || recipe.name;
-
-// A newer recipe asks for more: exactly what Recipe called "added" or
-// "raised". recweb does not classify anything Recipe did not.
-function changeAsksMore(change) {
-  if (!change) return false;
-  const kind = String(change.kind || "");
-  return kind === "added" || kind === "raised";
-}
-
-function updateAsksMore(update) {
-  return Boolean(update) && Array.isArray(update.changes) && update.changes.some(changeAsksMore);
-}
-
-// The last sentence of a not-runnable reason is the command that installs it
-// anyway, which this window does not offer.
-function unavailableLine(recipe) {
-  let why = String(recipe.not_runnable_reason || "");
-  const anyway = why.indexOf(" To install it anyway:");
-  if (anyway >= 0) why = why.slice(0, anyway);
-  return why.split("\n")[0].trim();
-}
-
-const refusalText = (error) => String((error && error.text) || error || "").trim();
+// What the person typed and chose here, kept while the page is read again.
+let search = "";
+let category = "";
 
 function rememberSource(name) {
   try {
     if (name) sessionStorage.setItem(SOURCE_FILTER, name);
     else sessionStorage.removeItem(SOURCE_FILTER);
-  } catch (error) {
+  } catch {
     // The filter is a convenience only.
   }
 }
@@ -60,125 +40,63 @@ function rememberSource(name) {
 function rememberedSource() {
   try {
     return sessionStorage.getItem(SOURCE_FILTER) || "";
-  } catch (error) {
+  } catch {
     return "";
-  }
-}
-
-async function soft(op, args, fallback = null) {
-  try {
-    return await ask(op, args);
-  } catch (error) {
-    return fallback;
   }
 }
 
 export const page = {
   path: "/browse",
 
-  async read() {
-    const listAnswer = await ask("recipe.list", {});
-    const [me, everyone, updatesMe, updatesEveryone] = await Promise.all([
-      soft("recipe.installed", { place: "me" }),
-      soft("recipe.installed", { place: "everyone" }),
-      soft("recipe.updates", { place: "me" }),
-      soft("recipe.updates", { place: "everyone" }),
-    ]);
-    return { list: listAnswer, me, everyone, updatesMe, updatesEveryone };
+  async read(params) {
+    const options = { auto: params.auto };
+    const list = await ask("recipe.list", {}, options);
+    return { list, ...(await readPlaces(options)) };
   },
 
   draw(data) {
     const recipes = (data.list.recipes || []).filter((recipe) => !recipe.about || recipe.about.kind !== "library");
     const origins = data.list.sources || [];
 
-    const originShown = (origin) => {
-      if (origin.title) return origin.title;
-      if (origin.name === "local") return "your own recipes";
-      if (origin.name === "image") return "the recipes shipped with the system";
-      return origin.name;
-    };
-    const songsWithRecipes = new Set(recipes.map((recipe) => recipe.source));
+    const sourcesUsed = new Set(recipes.map((recipe) => recipe.source));
 
-    const manyRoots = Boolean(data.everyone && data.everyone.booted);
-    const otherRoot = manyRoots ? String((data.everyone.other && data.everyone.other.root) || "") : "";
-    const bootedRoot = manyRoots ? String(data.everyone.booted.root || "") : "";
-    const systemGroup = manyRoots ? "other" : "computer";
+    const places = placesOf(data.everyone);
+    const otherRoot = places.otherRoot;
+    const meHeld = new Map(mePackages(data.me).map((item) => [item.name, item]));
+    const computerHeld = new Map(places.booted.map((item) => [item.name, item]));
+    const otherHeld = new Map(places.other.map((item) => [item.name, item]));
 
-    const isReserved = (name) => name === "system-effects" || name === "previous-kernel";
-    const heldIn = (place) => {
-      if (place === "me") return (data.me && data.me.packages || []).filter((item) => !isReserved(item.name));
-      const list = manyRoots
-        ? (place === "other" ? (data.everyone.other && data.everyone.other.packages) : data.everyone.booted.packages) || []
-        : data.everyone && data.everyone.packages || [];
-      return list.filter((item) => !isReserved(item.name));
-    };
-    const meHeld = new Map(heldIn("me").map((item) => [item.name, item]));
-    const computerHeld = new Map(heldIn(manyRoots ? "booted" : "computer").map((item) => [item.name, item]));
-    const otherHeld = new Map(heldIn("other").map((item) => [item.name, item]));
-
-    const meUpdates = data.updatesMe && Array.isArray(data.updatesMe.updates) ? data.updatesMe.updates : null;
-    const systemUpdates = data.updatesEveryone && Array.isArray(data.updatesEveryone.updates) ? data.updatesEveryone.updates : null;
-
+    const marks = marksOf(data);
     const updateFor = (name) => {
-      const own = meUpdates && meUpdates.find((update) => update.name === name);
+      const own = marks.me.find((update) => update.name === name);
       if (own) return { update: own, place: "me" };
-      if (systemUpdates) {
-        const system = systemUpdates.find((update) => update.name === name);
-        if (system) return { update: system, place: "everyone" };
-      }
-      const mark = meHeld.get(name);
-      if (mark && mark.update) return { update: mark.update, place: "me" };
-      return null;
+      const system = marks.everyone && marks.everyone.find((update) => update.name === name);
+      return system ? { update: system, place: "everyone" } : null;
     };
 
-    const systemOnly = new Set();
-    const systemRecipes = recipes.filter((recipe) => recipe.about && recipe.about.kind === "system");
-    const libraryNeeded = (name, seen = new Set()) => {
-      if (seen.has(name)) return false;
-      seen.add(name);
-      for (const group of systemRecipes) {
-        if ((group.deps || []).includes(name)) return true;
-      }
-      for (const recipe of recipes) {
-        if (recipe.about && recipe.about.kind === "library" && (recipe.deps || []).includes(name) && libraryNeeded(recipe.name, seen)) {
-          return true;
-        }
-      }
-      return false;
-    };
-    for (const recipe of recipes) {
-      if (recipe.about && recipe.about.kind === "system") systemOnly.add(recipe.name);
-      else if (recipe.about && recipe.about.kind === "library" && libraryNeeded(recipe.name)) systemOnly.add(recipe.name);
-    }
+    const system = systemOnly(recipes);
 
     const installPlace = (name) => {
-      if (!meHeld.has(name) && !systemOnly.has(name)) return "me";
+      if (!meHeld.has(name) && !system.has(name)) return "me";
       if (!computerHeld.has(name) && !otherHeld.has(name)) return "everyone";
       return null;
     };
 
-    const start = async (op, name, place) => {
-      try {
-        const args = op === "recipe.install" ? { place, name } : { place, names: [name] };
-        const answer = await change(op, args);
-        if (answer && answer.run) go(`/run/${answer.run}`);
-      } catch (error) {
-        flash(refusalText(error));
-      }
+    const start = (op, name, place) => {
+      const named = qualified(data.list, name);
+      return startRun(op, op === "recipe.install" ? { place, name: named } : { place, names: [named] });
     };
 
     const fromRow = (name, place) => {
       const found = updateFor(name);
       if (found && updateAsksMore(found.update)) {
-        flash(`${shown(recipes.find((recipe) => recipe.name === name) || { name })} may use more than before. Read what changes, then press Update.`);
-        go(`/program/${name}`);
+        flash(`${titleOf(recipes.find((recipe) => recipe.name === name) || { name })} may use more than before. Read what changes, then press Update.`);
+        go(programPath(name));
         return;
       }
-      start("recipe.update", name, place);
+      return start("recipe.update", name, place);
     };
 
-    let search = "";
-    let category = "";
     let origin = rememberedSource();
     if (origin && !origins.some((each) => each.name === origin)) origin = "";
 
@@ -186,14 +104,14 @@ export const page = {
 
     const title = el("h1", {}, "All software");
     const subtitle = el("p", { class: "dim" }, "Each one is installed from a recipe you can read.");
-    const root = el("div", { style: "display:flex;flex-direction:column;gap:14px;min-width:0" });
+    const root = stack();
 
     const paint = () => {
       const from = origins.find((each) => each.name === origin);
       title.textContent = search ? `Search: ${search}` : category ? categoryTitle(category) : "All software";
       let words = "Each one is installed from a recipe you can read.";
       if (search && category) words = `Only in ${categoryTitle(category)}. ${words}`;
-      if (from) words = `Only what ${originShown(from)} has. ${words}`;
+      if (from) words = `Only what ${originName(from)} has. ${words}`;
       subtitle.textContent = words;
 
       listRoot.replaceChildren();
@@ -202,7 +120,7 @@ export const page = {
         if (category && recipe.about && recipe.about.category !== category) return false;
         if (origin && recipe.source !== origin) return false;
         if (!needle) return true;
-        return [recipe.name, shown(recipe), recipe.description || ""]
+        return [recipe.name, titleOf(recipe), recipe.description || ""]
           .some((text) => String(text).toLowerCase().includes(needle));
       });
 
@@ -212,7 +130,7 @@ export const page = {
         return;
       }
 
-      shownRecipes.sort((left, right) => shown(left).localeCompare(shown(right)));
+      shownRecipes.sort((left, right) => titleOf(left).localeCompare(titleOf(right)));
       for (const recipe of shownRecipes) {
         const name = recipe.name;
         const found = updateFor(name);
@@ -221,7 +139,7 @@ export const page = {
         const from = origins.find((each) => each.name === recipe.source);
 
         const words = el("div", {},
-          el("a", { href: `#/program/${name}` }, el("strong", {}, shown(recipe))),
+          el("a", { href: `#${programPath(name)}` }, el("strong", {}, titleOf(recipe))),
           el("p", {}, recipe.description || ""));
         if (recipe.about && /^proprietary/i.test(String(recipe.about.license || ""))) {
           words.append(el("p", { class: "warn" }, "Proprietary software"));
@@ -230,8 +148,8 @@ export const page = {
 
         const where = el("div", { class: "dim hp" });
         where.append(categoryTitle(recipe.about && recipe.about.category));
-        if (songsWithRecipes.size > 1 && from) {
-          where.append(el("br"), `from ${originShown(from)}`);
+        if (sourcesUsed.size > 1 && from) {
+          where.append(el("br"), `from ${originName(from)}`);
         }
 
         const end = el("span", { class: "end" });
@@ -249,7 +167,7 @@ export const page = {
         }
 
         listRoot.append(el("div", { class: "r br" },
-          el("span", { class: "tile", "aria-hidden": "true" }, shown(recipe).slice(0, 1).toLowerCase()),
+          el("span", { class: "tile", "aria-hidden": "true" }, titleOf(recipe).slice(0, 1).toLowerCase()),
           words,
           where,
           el("span", { class: "dim hp" }, recipe.version || ""),
@@ -262,6 +180,7 @@ export const page = {
       type: "search",
       "aria-label": "Search software",
       placeholder: "Search by name or by what it does",
+      value: search,
       style: "flex: 1 1 300px",
       onInput: (event) => {
         search = event.target.value.trim();
@@ -280,7 +199,7 @@ export const page = {
     }, el("option", { value: "" }, "From all sources"));
     for (const each of origins) {
       if (!recipes.some((recipe) => recipe.source === each.name)) continue;
-      sourceBox.append(el("option", { value: each.name }, `From ${originShown(each)}`));
+      sourceBox.append(el("option", { value: each.name }, `From ${originName(each)}`));
     }
     sourceBox.value = origin;
 
@@ -298,6 +217,7 @@ export const page = {
       if (id && !kinds.includes(id)) kinds.push(id);
     }
     for (const id of kinds) kindBox.append(el("option", { value: id }, categoryTitle(id)));
+    kindBox.value = category;
 
     paint();
 
@@ -307,5 +227,10 @@ export const page = {
     return root;
   },
 
-  leave() {},
+  // Nothing of one person is left for the next.
+  forget() {
+    search = "";
+    category = "";
+    rememberSource("");
+  },
 };
