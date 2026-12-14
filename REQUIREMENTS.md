@@ -196,11 +196,21 @@ alone.
 - No unattended updates of its own. If Recipe or recab learns them, recweb shows
   and changes the setting.
 
-## 9. Open decisions
+## 9. Decisions
 
-1. Does administrator access also end after a time without use? The design and
-   the code say 15 minutes; awaiting owner confirmation.
-2. Is port 9090 open on a fresh EmberOS? Its firewall lets in ssh, DHCPv6 and
-   mDNS only.
-3. Who builds unattended updates, Recipe or recab, and when? Cockpit has them,
-   so this is the largest gap left against it.
+Answered by the owner on 2026-12-14.
+
+1. **Administrator access ends after 15 minutes without use.** As the design and
+   the code have it. The person stays signed in; only the password for
+   administrator access is asked again.
+2. **Port 9090 is open on a fresh EmberOS.** The firewall group's public zone
+   lets it in beside ssh, DHCPv6 and mDNS, so the console can be reached from
+   the first start. This makes the runtime verification of REQ-4 to REQ-6 a
+   condition of the first release that ships recweb.
+3. **recab builds unattended updates, after EmberOS 1.0.** It prepares the
+   update on the other root, so a bad one is left behind by booting back. 1.0
+   has the daily check only, and one-root systems stay manual. Until recab has
+   it, this is the largest gap left against Cockpit.
+4. **recweb ships as the group recipe `web-console`,** in EmberOS's default set
+   and removable through Recipe like the other groups
+   (`docs/product-handoff.md` 2.4 in the superproject), not in the base image.

@@ -737,7 +737,7 @@ enabled, the service is not. recweb joins the static musl tools of
 notice. EmberOS's default set in `distro.toml` gets `web-console`.
 
 EmberOS's firewall today lets in ssh, DHCPv6 and mDNS only, so port 9090 is
-closed until question 1 is answered.
+closed; question 1 in section 6 says it opens.
 
 Publishing the archive and building an image each need the owner's yes. Until
 then this is written and unbuilt, and the report says so.
@@ -763,16 +763,18 @@ its refusals read. `doas` asks on the terminal, so it needs a pseudo-terminal;
 (`rc-status`, `rc-service`, `rc-update`) and `/var/log/messages`. There is no
 socket waiting, so recweb runs all the time.
 
-## 6. Questions for the owner
+## 6. The owner's answers
 
-None of them stops briefs 0 to 9.
+Given on 2026-12-14; `REQUIREMENTS.md` section 9 has them in full.
 
-1. **Is port 9090 open on a fresh EmberOS?** Recommended: yes. The README
-   calls recweb EmberOS's console, and Rocky Linux opens the same port for
-   Cockpit. Against: one more thing answers the network from the first start.
-2. **Does administrator access end after 15 minutes without use?** The plan
-   says yes, as drawn.
-3. **Automatic updates**: Recipe or recab, and when? Cockpit has them. Not in this plan.
+1. **Is port 9090 open on a fresh EmberOS?** Yes. Brief 10 opens it in the
+   EmberOS part of `recipes/firewall.rhai`.
+2. **Does administrator access end after 15 minutes without use?** Yes, as
+   drawn and built.
+3. **Automatic updates**: recab, after EmberOS 1.0. Not in this plan; when recab
+   has the setting, recweb shows and changes it.
+4. **Base tool or group recipe?** The group recipe `web-console`, as brief 10
+   says. recweb leaves the base image.
 
 ## 7. Trying the sign-in without touching this machine's accounts
 
