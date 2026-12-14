@@ -82,7 +82,7 @@ ends. This takes the place of the password question the apps get from polkit.
 - A button that needs root stays visible with limited access. Pressing it asks
   for the password, then goes on with what was pressed.
 - sudo decides who may have administrator access. An account that sudo refuses
-  can still sign in, and is told so in sudo's own words.
+  can still sign in, and is told so in a plain sentence.
 - Root's part is a helper started through sudo for that session. The web server
   itself does not run as root.
 - The terminal is the person's own shell. Administrator access does not reach
@@ -92,9 +92,9 @@ ends. This takes the place of the password question the apps get from polkit.
 *Status:* implemented in source: helpers run as the person/root via
 `su`/`sudo`, personal software runs as the person.
 *Verified* with the real `su` and `sudo`: on with the right password, refused
-with a wrong one and for an account sudo refuses (in sudo's words, and still
-signed in), off again, and off by itself after 15 minutes in which only the page
-asked. Root's operations are refused before, after and without it; a started
+with a wrong one and for an account sudo refuses (then in sudo's words, now in a
+sentence of recweb's own, and still signed in), off again, and off by itself
+after 15 minutes in which only the page asked. Root's operations are refused before, after and without it; a started
 run goes on. The check found that any program of the person could write to root's
 helper while it was on; the helpers are closed to other programs since then
 (PLAN section 2). A program that already traces the person's programs when the

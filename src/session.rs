@@ -253,12 +253,27 @@ fn line_number(line: &OutputLine) -> u64 {
     }
 }
 
+/// Whether `su`, C sudo or sudo-rs (which asks for the "Current password") says
+/// that the password has to be changed first.
+pub fn password_expired(said: &str) -> bool {
+    [
+        "required to change your password",
+        "password is expired",
+        "] Current password:",
+    ]
+    .iter()
+    .any(|words| said.contains(words))
+}
+
 /// What a child said while it was starting.
 enum StartEvent {
     Hello(Hello),
     Prompt,
-    /// The password was refused, or must be changed: stop at once.
-    Refuse,
+    /// The password was refused (`asked_again`), or must be changed: stop at
+    /// once.
+    Refuse {
+        asked_again: bool,
+    },
     Eof,
 }
 
@@ -266,10 +281,12 @@ enum StartEvent {
 pub enum StartError {
     /// It could not be started at all.
     Io(String),
-    /// It ended before saying hello.
+    /// It ended before saying hello, or was ended. `asked_again`: it asked for
+    /// the password a second time, so the first was wrong.
     Refused {
         said: Vec<String>,
         code: Option<i32>,
+        asked_again: bool,
     },
     /// It never said hello.
     NoAnswer { said: Vec<String> },
@@ -443,16 +460,11 @@ impl Link {
                 };
                 let text = String::from_utf8_lossy(&chunk[..n]).into_owned();
                 pending.push_str(&text);
-                // `sudo` asks again rather than ending, and `su` may offer to
-                // change an expired password: neither is possible here, so say
-                // so at once and never write a second password.
-                if !refused
-                    && (pending.contains("Sorry, try again.")
-                        || pending.contains("You are required to change your password")
-                        || pending.contains("required to change your password"))
-                {
+                // An expired password cannot be changed here, so say so at
+                // once.
+                if !refused && password_expired(&pending) {
                     refused = true;
-                    let _ = events.send(StartEvent::Refuse);
+                    let _ = events.send(StartEvent::Refuse { asked_again: false });
                 }
                 while let Some(end) = pending.find('\n') {
                     let line: String = pending.drain(..=end).collect();
@@ -466,17 +478,25 @@ impl Link {
                     }
                 }
                 if let Some(prompt) = &prompt {
-                    if !asked {
-                        scan.push_str(&text);
-                        if scan.contains(prompt.as_str()) {
+                    scan.push_str(&text);
+                    while let Some(at) = scan.find(prompt.as_str()) {
+                        scan.drain(..at + prompt.len());
+                        if !asked {
                             asked = true;
                             let _ = events.send(StartEvent::Prompt);
-                        }
-                        if scan.len() > 4096 {
-                            let keep = scan.len() - 4096;
-                            scan.drain(..keep);
+                        } else if !refused {
+                            // `sudo` asks again after a wrong password rather
+                            // than ending. Never write a second one.
+                            refused = true;
+                            let _ = events.send(StartEvent::Refuse { asked_again: true });
                         }
                     }
+                    // Keep what may be the start of a prompt.
+                    let mut gone = scan.len().saturating_sub(prompt.len());
+                    while !scan.is_char_boundary(gone) {
+                        gone -= 1;
+                    }
+                    scan.drain(..gone);
                 }
             }
             if !pending.trim().is_empty() {
@@ -506,6 +526,7 @@ impl Link {
                             crate::wire::HELLO_VERSION
                         )],
                         code: None,
+                        asked_again: false,
                     };
                 }
                 Ok(StartEvent::Hello(hello)) => {
@@ -524,11 +545,18 @@ impl Link {
                     // last words say why.
                     let _ = stdin.as_mut().map(|pipe| pipe.write_all(line.as_bytes()));
                 }
-                Ok(StartEvent::Refuse | StartEvent::Eof)
-                | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Ok(StartEvent::Refuse { asked_again }) => {
                     break StartError::Refused {
                         said: Vec::new(),
                         code: None,
+                        asked_again,
+                    };
+                }
+                Ok(StartEvent::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    break StartError::Refused {
+                        said: Vec::new(),
+                        code: None,
+                        asked_again: false,
                     };
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {

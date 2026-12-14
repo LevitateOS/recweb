@@ -52,7 +52,8 @@ starts root's helper through `sudo -k -S`, and from then on changes for the
 whole system run as root without asking again, until it is turned off, the
 person signs out, or 15 minutes pass without a request the person made.
 Reading pages and changing your own software keep running as you. sudo decides
-who may have it: an account sudo refuses can still sign in and is told why.
+who may have it: an account sudo refuses can still sign in and is told why. It
+works with sudo-rs (LevitateOS, EmberOS) and with the C sudo.
 
 ## Running
 

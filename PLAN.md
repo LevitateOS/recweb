@@ -75,7 +75,10 @@ These were run on Rocky Linux 10.3 (EmberOS's base) with made-up accounts:
 | `su` under no-new-privileges | refused, even with the right password |
 | `sudo -k -S` in that session, right password, the system's own sudo rules | root, and the rest of standard input reaches the helper |
 | `sudo`, wrong password | `Sorry, try again.`, then it reads the next line as another password |
-| `sudo`, account not allowed | `NAME is not in the sudoers file.` |
+| `sudo`, account not allowed | `NAME is not in the sudoers file.`, after the password |
+| sudo-rs, its question | `[sudo: ` + the text of `-p` + `] Password: ` |
+| sudo-rs, wrong password | `Authentication failed, try again.`, then it asks again |
+| sudo-rs, account not allowed | `I'm sorry NAME. I'm afraid I can't do that.`, at once and without a question |
 
 Seven rules follow, and they are not optional:
 
@@ -88,7 +91,8 @@ Seven rules follow, and they are not optional:
   If the helper's hello arrives first, the account needs no password: end it and
   refuse. This one check closes both bold rows.
 - **Nothing after a password until the hello.** Otherwise `sudo` takes the next
-  protocol line for a second attempt. On `Sorry, try again.` close its input.
+  protocol line for a second attempt. When it asks a second time the password was
+  wrong: close its input.
 - **The service must not set `NoNewPrivileges`, or anything that implies it**:
   no `DynamicUser`, no `SystemCallFilter`, `Protect*`, `Private*` or
   `Restrict*`. The helpers would inherit those too, and Recipe would break.
@@ -491,8 +495,10 @@ The part that must not be wrong. Section 2 is the specification, 3.1, 3.3 and
   helper ends. The cookie is 32 random bytes.
 - **Administrator access.** `sudo -k -S -p 'recweb-asks:' -- /usr/bin/recweb
   session --root`. If no prompt comes, sudo's rules ask for none; that is
-  allowed. `bad-password` on `Sorry, try again.`; otherwise `not-allowed` with
-  sudo's last line. Off by request, at sign-out, and after 15 minutes without a
+  allowed. `bad-password` when it asks a second time, or says that the one try
+  was wrong; otherwise `not-allowed`, with a sentence of recweb's own when the
+  rules refuse the account or its password must be changed, else with sudo's last
+  line. Off by request, at sign-out, and after 15 minutes without a
   request the person made (following a run does not count). One password at a
   time per session.
 - **Runs.** 3.3 as written. Following a run reads the folder, so it works for a

@@ -286,7 +286,7 @@ fn refusal(error: StartError) -> Refused {
             "no answer",
             false,
         ),
-        StartError::Refused { said, code } => {
+        StartError::Refused { said, code, .. } => {
             let all = said.join("\n");
             let last = said
                 .iter()
