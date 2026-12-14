@@ -439,6 +439,7 @@ fn run(
         stoppable,
         by: call.by(),
         shell: None,
+        confirmed_by: None,
     })
 }
 
