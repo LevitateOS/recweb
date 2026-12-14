@@ -17,19 +17,19 @@ pub fn start(dev: bool, user: &str, password: &str) -> Result<Link, Failure> {
         return Err(wrong_password());
     }
     let spawn = if dev {
+        // This program by its path: from a checkout it is not on PATH.
+        let this = crate::program();
+        let session = ["session", "--root", "--dev"].map(str::to_string);
         let (program, args) = match std::env::var("RECWEB_ADMIN_HELPER") {
             Ok(helper) if !helper.is_empty() => (
                 PathBuf::from(helper),
-                vec!["recweb", "session", "--root", "--dev"],
+                [vec![this.display().to_string()], session.to_vec()].concat(),
             ),
-            _ => (
-                crate::program().to_path_buf(),
-                vec!["session", "--root", "--dev"],
-            ),
+            _ => (this.to_path_buf(), session.to_vec()),
         };
         Spawn {
             program,
-            args: args.into_iter().map(str::to_string).collect(),
+            args,
             env: vec![
                 ("LC_ALL".to_string(), "C".to_string()),
                 ("RECWEB_SESSION_USER".to_string(), user.to_string()),

@@ -30,6 +30,21 @@ fn find_program() -> anyhow::Result<PathBuf> {
         .unwrap_or(path))
 }
 
+/// Close this process to every other program of the same account: none may
+/// open its pipes through `/proc`, trace it or dump its memory. The person's
+/// helper holds the pipe to root's helper, and what is written there runs as
+/// root, so without this any program of theirs has administrator access while
+/// it is on. What this process starts is not closed in the same way.
+fn keep_to_itself() -> anyhow::Result<()> {
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        anyhow::bail!(
+            "could not close this process to other programs: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    Ok(())
+}
+
 #[derive(Parser)]
 #[command(
     name = "recweb",
@@ -76,8 +91,14 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let _ = PROGRAM.set(find_program()?);
     match cli.command {
-        Some(Command::Session { root, dev }) => session::enter(root, dev),
+        Some(Command::Session { root, dev }) => {
+            keep_to_itself()?;
+            session::enter(root, dev)
+        }
         Some(Command::Run) => run::main(),
-        None => server::serve(cli.bind, cli.idle_exit_secs, cli.dev),
+        None => {
+            keep_to_itself()?;
+            server::serve(cli.bind, cli.idle_exit_secs, cli.dev)
+        }
     }
 }

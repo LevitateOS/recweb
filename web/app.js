@@ -393,7 +393,7 @@ function buildGate() {
 function signInProblem(failure) {
   const text = failure && failure.text ? failure.text : "";
   if (failure && failure.kind === "bad-password") {
-    return `${text || "That password is not right."} If your password has expired, or you use a second factor, recweb cannot sign in: sign in over SSH to change it, then try again.`;
+    return `${text || "That password is not right."} recweb cannot sign in an account that has no password, whose password has expired, or that uses a second factor: use SSH or the server's own console to change that, then try again.`;
   }
   return text || "Signing in did not work.";
 }

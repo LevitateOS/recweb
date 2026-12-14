@@ -8,8 +8,10 @@ use crate::wire::{Failure, FailureKind, Pushed};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 /// The cookie that names a session.
@@ -56,9 +58,7 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
     }
 
     // The session cookie, or in development the address recweb printed.
-    let mut session = req
-        .cookie(COOKIE)
-        .and_then(|token| app.session(&token));
+    let mut session = req.cookie(COOKIE).and_then(|token| app.session(&token));
     let mut set_cookie = false;
     if session.is_none() && app.dev {
         if let Some(token) = req.query_arg("token") {
@@ -69,10 +69,13 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
         }
     }
 
-    let path = if req.path == "/" { assets::INDEX } else { &req.path };
+    let path = if req.path == "/" {
+        assets::INDEX
+    } else {
+        &req.path
+    };
     let asset = assets::find(path);
-    let public =
-        !app.dev && (asset.is_some() || matches!(path, "/api/hello" | "/api/sign-in"));
+    let public = !app.dev && (asset.is_some() || matches!(path, "/api/hello" | "/api/sign-in"));
     if !public && session.is_none() {
         let (status, failure) = if app.dev {
             (
@@ -83,10 +86,7 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
                 ),
             )
         } else {
-            (
-                401,
-                Failure::new(FailureKind::NotAllowed, "Sign in first."),
-            )
+            (401, Failure::new(FailureKind::NotAllowed, "Sign in first."))
         };
         return fail(conn, status, failure, no_store);
     }
@@ -128,7 +128,7 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
     let mut reply = match (asset, path) {
         (Some(asset), _) => http::Reply::new(200, asset.content_type, asset.bytes),
         (None, "/api/hello") => http::Reply::json(200, &hello(app, session.as_ref())),
-        (None, "/api/sign-in") => sign_in(app, req, conn.peer()),
+        (None, "/api/sign-in") => sign_in(app, req, conn.peer(), session.as_ref()),
         (None, _) => api(app, req, session.as_ref()),
     };
     if set_cookie {
@@ -195,7 +195,12 @@ fn hello(app: &App, session: Option<&Arc<Session>>) -> Value {
     })
 }
 
-fn sign_in(app: &Arc<App>, req: &http::Request, peer: String) -> http::Reply {
+fn sign_in(
+    app: &Arc<App>,
+    req: &http::Request,
+    peer: Option<IpAddr>,
+    before: Option<&Arc<Session>>,
+) -> http::Reply {
     let body = match body_object(req) {
         Ok(body) => body,
         Err(failure) => return http::Reply::failure(400, &failure),
@@ -205,8 +210,13 @@ fn sign_in(app: &Arc<App>, req: &http::Request, peer: String) -> http::Reply {
         .get("password")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    match signin::attempt(app, user, password, &peer) {
+    match signin::attempt(app, user, password, peer) {
         Ok(session) => {
+            // The new cookie takes the place of the one this browser had, and
+            // nobody could sign that session out any more.
+            if let Some(before) = before.and_then(|before| app.remove(&before.token)) {
+                thread::spawn(move || before.link.close());
+            }
             http::Reply::json(200, &hello(app, Some(&session)))
                 .header("Set-Cookie", cookie(app, &session.token))
         }
@@ -253,6 +263,15 @@ fn api(app: &Arc<App>, req: &http::Request, session: Option<&Arc<Session>>) -> h
                 .get("password")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            // One password at a time, so that sudo's own waiting after a wrong
+            // one slows down whoever tries many.
+            let Ok(_one) = session.asking.try_lock() else {
+                let failure = Failure::new(
+                    FailureKind::NotAllowed,
+                    "A password is already being tried. Try again in a moment.",
+                );
+                return http::Reply::failure(status_for(&failure), &failure);
+            };
             if let Err(failure) = session.ask("admin.on", json!({ "password": password })) {
                 return http::Reply::failure(status_for(&failure), &failure);
             }
@@ -304,7 +323,19 @@ fn operation(session: &Arc<Session>, req: &http::Request) -> http::Reply {
             args["port_used"] = json!(port);
         }
     }
-    answered(session.ask(name, args))
+    let answer = session.ask(name, args);
+    // The person's helper has no root's helper any more (it names no command;
+    // a command that root may not run does): access is off, whatever was known
+    // here.
+    if answer
+        .as_ref()
+        .is_err_and(|failure| failure.kind == FailureKind::NeedsAdmin && failure.command.is_none())
+    {
+        if let Ok(mut when) = session.admin.lock() {
+            *when = None;
+        }
+    }
+    answered(answer)
 }
 
 /// The port the browser asked for, from `Host`.
@@ -343,9 +374,7 @@ fn run_path(path: &str) -> Option<(String, &'static str)> {
     if id.is_empty()
         || id.len() > 64
         || !id.starts_with("r-")
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return None;
     }
@@ -357,12 +386,7 @@ fn run_path(path: &str) -> Option<(String, &'static str)> {
 }
 
 /// Write a failure as the page reads it.
-fn fail(
-    conn: &mut Transport,
-    status: u16,
-    failure: Failure,
-    no_store: bool,
-) -> io::Result<()> {
+fn fail(conn: &mut Transport, status: u16, failure: Failure, no_store: bool) -> io::Result<()> {
     http::write_reply(conn, &http::Reply::failure(status, &failure), no_store)
 }
 

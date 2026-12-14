@@ -267,7 +267,10 @@ pub enum StartError {
     /// It could not be started at all.
     Io(String),
     /// It ended before saying hello.
-    Refused { said: Vec<String>, code: Option<i32> },
+    Refused {
+        said: Vec<String>,
+        code: Option<i32>,
+    },
     /// It never said hello.
     NoAnswer { said: Vec<String> },
     /// The account needs no password: the hello came before the question.
@@ -629,7 +632,10 @@ impl Link {
         let watch = NUMBER.fetch_add(1, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel();
         self.router.watches.lock().unwrap().insert(watch, sender);
-        match self.ask("run.follow", json!({ "id": id, "from": from, "watch": watch })) {
+        match self.ask(
+            "run.follow",
+            json!({ "id": id, "from": from, "watch": watch }),
+        ) {
             Ok(_) => Ok(Watcher { watch, receiver }),
             Err(failure) => {
                 self.router.watches.lock().unwrap().remove(&watch);
@@ -949,9 +955,8 @@ fn admin_on(ctx: &Arc<Ctx>, args: &Value) -> Result<Value, Failure> {
 
 /// Run an operation where it belongs. The table of PLAN.md 3.2 says who runs it.
 fn op_exec(ctx: &Arc<Ctx>, name: &str, args: Value) -> Result<Value, Failure> {
-    let op = ops::find(name).ok_or_else(|| {
-        bad_request(format!("There is no operation called {name}."))
-    })?;
+    let op = ops::find(name)
+        .ok_or_else(|| bad_request(format!("There is no operation called {name}.")))?;
     // Root's helper runs everything it is asked: the person's helper is the one
     // that decides what needs root.
     if ctx.root {
@@ -1000,7 +1005,10 @@ fn execute(ctx: &Arc<Ctx>, name: &str, args: Value) -> Result<Value, Failure> {
 /// Start a change that outlives this helper, and learn its number.
 fn start_run(ctx: &Arc<Ctx>, task: &RunTask) -> Result<NewRun, Failure> {
     let not_started = |why: &dyn std::fmt::Display| {
-        failure(FailureKind::Failed, format!("The change could not start: {why}"))
+        failure(
+            FailureKind::Failed,
+            format!("The change could not start: {why}"),
+        )
     };
     let mut command = Command::new(crate::program());
     command
@@ -1013,7 +1021,8 @@ fn start_run(ctx: &Arc<Ctx>, task: &RunTask) -> Result<NewRun, Failure> {
     if ctx.root {
         command.env("RECWEB_RUNS", root_runs_dir(ctx.dev));
     }
-    let line = serde_json::to_string(task).map_err(|_| bad_request("The change cannot be sent."))?;
+    let line =
+        serde_json::to_string(task).map_err(|_| bad_request("The change cannot be sent."))?;
     let mut child = command.spawn().map_err(|error| not_started(&error))?;
     let mut stdin = child.stdin.take().expect("stdin was piped");
     let sent = stdin.write_all(format!("{line}\n").as_bytes());
@@ -1031,8 +1040,7 @@ fn start_run(ctx: &Arc<Ctx>, task: &RunTask) -> Result<NewRun, Failure> {
     if let Some(why) = answer.get("error").and_then(Value::as_str) {
         return Err(not_started(&why));
     }
-    serde_json::from_value(answer)
-        .map_err(|_| not_started(&"it did not say what it is called."))
+    serde_json::from_value(answer).map_err(|_| not_started(&"it did not say what it is called."))
 }
 
 // ------------------------------------------------------------ runs
@@ -1052,9 +1060,7 @@ fn valid_run_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.starts_with("r-")
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 fn locate(id: &str, root: bool, dev: bool) -> Option<(PathBuf, bool)> {
@@ -1124,7 +1130,13 @@ fn run_follow(ctx: &Arc<Ctx>, args: &Value) -> Result<Value, Failure> {
         let mut offset = 0u64;
         while !cancel.load(Ordering::SeqCst) {
             let (running, end) = state(&dir).unwrap_or_default();
-            push_lines(&ctx.out, &dir.join("output.jsonl"), &mut offset, watch, from);
+            push_lines(
+                &ctx.out,
+                &dir.join("output.jsonl"),
+                &mut offset,
+                watch,
+                from,
+            );
             if !running {
                 let end = end.unwrap_or_else(|| cutoff_end(&dir));
                 ctx.out.push(&Pushed::WatchEnd { watch, end });
@@ -1219,8 +1231,12 @@ fn size_of(args: &Value) -> PtySize {
 
 /// Start the person's shell in a new terminal. Nothing reads it yet.
 fn term_open(ctx: &Arc<Ctx>, args: &Value) -> Result<(u64, Box<dyn Read + Send>), Failure> {
-    let info = user_info(ctx.uid)
-        .ok_or_else(|| failure(FailureKind::Failed, "This account is not in the system's own tables."))?;
+    let info = user_info(ctx.uid).ok_or_else(|| {
+        failure(
+            FailureKind::Failed,
+            "This account is not in the system's own tables.",
+        )
+    })?;
     let shell = if info.shell.as_os_str().is_empty() || !info.shell.exists() {
         PathBuf::from("/bin/sh")
     } else {
@@ -1228,14 +1244,22 @@ fn term_open(ctx: &Arc<Ctx>, args: &Value) -> Result<(u64, Box<dyn Read + Send>)
     };
     let pair = native_pty_system()
         .openpty(size_of(args))
-        .map_err(|error| failure(FailureKind::Failed, format!("The terminal could not open: {error}")))?;
+        .map_err(|error| {
+            failure(
+                FailureKind::Failed,
+                format!("The terminal could not open: {error}"),
+            )
+        })?;
     let mut builder = CommandBuilder::new(&shell);
     builder.arg("-l");
     builder.cwd(&info.home);
     builder.env("TERM", "xterm-256color");
     builder.env_remove("LC_ALL");
     let cannot = |what: &str, error: anyhow::Error| {
-        failure(FailureKind::Failed, format!("The terminal could not be {what}: {error}"))
+        failure(
+            FailureKind::Failed,
+            format!("The terminal could not be {what}: {error}"),
+        )
     };
     let reader = pair
         .master
@@ -1245,10 +1269,12 @@ fn term_open(ctx: &Arc<Ctx>, args: &Value) -> Result<(u64, Box<dyn Read + Send>)
         .master
         .take_writer()
         .map_err(|error| cannot("written", error))?;
-    let child = pair
-        .slave
-        .spawn_command(builder)
-        .map_err(|error| failure(FailureKind::Failed, format!("The shell could not start: {error}")))?;
+    let child = pair.slave.spawn_command(builder).map_err(|error| {
+        failure(
+            FailureKind::Failed,
+            format!("The shell could not start: {error}"),
+        )
+    })?;
 
     let id = ctx.next_term.fetch_add(1, Ordering::SeqCst);
     ctx.terms.lock().unwrap().insert(

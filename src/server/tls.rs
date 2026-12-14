@@ -184,7 +184,10 @@ fn private_key(path: &Path) -> Result<PrivateKeyDer<'static>> {
     } else if let Some(der) = block("RSA PRIVATE KEY") {
         Ok(PrivatePkcs1KeyDer::from(der).into())
     } else {
-        anyhow::bail!("{} holds no private key this program can read", path.display())
+        anyhow::bail!(
+            "{} holds no private key this program can read",
+            path.display()
+        )
     }
 }
 
@@ -359,7 +362,11 @@ fn parse_time(tag: u8, bytes: &[u8]) -> Option<SystemTime> {
     let digits = text.trim_end_matches('Z');
     let (year, rest) = if tag == 0x17 {
         let short: i32 = digits.get(0..2)?.parse().ok()?;
-        let year = if short < 50 { 2000 + short } else { 1900 + short };
+        let year = if short < 50 {
+            2000 + short
+        } else {
+            1900 + short
+        };
         (year, &digits[2..])
     } else {
         let year: i32 = digits.get(0..4)?.parse().ok()?;

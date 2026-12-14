@@ -44,7 +44,12 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
                 "--json".to_string(),
             ];
             arguments.extend(call.texts("names").iter().map(|name| name.to_string()));
-            read(&programs.recipe, arguments, Single::Json(JSON_SCHEMA), UPSTREAM_LIMIT)
+            read(
+                &programs.recipe,
+                arguments,
+                Single::Json(JSON_SCHEMA),
+                UPSTREAM_LIMIT,
+            )
         }
         "recipe.state" => read(
             &programs.recipe,
@@ -268,12 +273,7 @@ fn keep_words(keep: Keep) -> Vec<String> {
     }
 }
 
-fn read(
-    program: &Path,
-    arguments: Vec<String>,
-    reading: Single,
-    limit: Duration,
-) -> Prepared {
+fn read(program: &Path, arguments: Vec<String>, reading: Single, limit: Duration) -> Prepared {
     let mut command = vec![program.display().to_string()];
     command.extend(arguments);
     Prepared::Read(Read::one(reading, command, limit))

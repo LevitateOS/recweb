@@ -14,10 +14,9 @@ use crate::wire::{Failure, FailureKind};
 use rustls::ServerConfig;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::io::FromRawFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,8 +33,10 @@ const REQUEST_TIME: Duration = Duration::from_secs(30);
 const REPLY_TIME: Duration = Duration::from_secs(120);
 /// How long one write of a stream may wait for the browser.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
-/// The most connections served at once; the next one is closed.
+/// The most connections served at once, in all and for one address; the next
+/// one is closed. One address alone cannot keep everybody else out.
 const MOST_OPEN: usize = 256;
+const MOST_OPEN_EACH: usize = 64;
 
 /// What `/api/hello` says about this computer, read once at start.
 pub struct Facts {
@@ -112,6 +113,8 @@ pub struct Session {
     pub started: Instant,
     /// When administrator access was last used, while it is on.
     pub admin: Mutex<Option<Instant>>,
+    /// Held while a password for administrator access is tried.
+    pub asking: Mutex<()>,
 }
 
 impl Session {
@@ -121,7 +124,10 @@ impl Session {
     }
 
     pub fn admin_on(&self) -> bool {
-        self.admin.lock().map(|when| when.is_some()).unwrap_or(false)
+        self.admin
+            .lock()
+            .map(|when| when.is_some())
+            .unwrap_or(false)
     }
 
     /// A request came in. One the person made keeps administrator access on; a
@@ -161,8 +167,8 @@ pub struct App {
     pub secure: bool,
     pub facts: Facts,
     pub sessions: Mutex<HashMap<String, Arc<Session>>>,
-    /// Connections being served right now.
-    pub open: AtomicUsize,
+    /// Connections being served right now, by where they come from.
+    open: Mutex<HashMap<Option<IpAddr>, usize>>,
     last_seen: Mutex<Instant>,
     pub limits: signin::Limits,
 }
@@ -191,7 +197,10 @@ impl App {
     }
 
     pub fn signed_in(&self) -> usize {
-        self.sessions.lock().map(|sessions| sessions.len()).unwrap_or(0)
+        self.sessions
+            .lock()
+            .map(|sessions| sessions.len())
+            .unwrap_or(0)
     }
 
     pub fn see(&self) -> Vec<Arc<Session>> {
@@ -256,7 +265,7 @@ pub fn serve(bind: String, idle_exit_secs: u64, dev: bool) -> anyhow::Result<()>
         secure,
         facts: Facts::read(dev),
         sessions: Mutex::new(HashMap::new()),
-        open: AtomicUsize::new(0),
+        open: Mutex::default(),
         last_seen: Mutex::new(now),
         limits: signin::Limits::default(),
     });
@@ -271,7 +280,11 @@ pub fn serve(bind: String, idle_exit_secs: u64, dev: bool) -> anyhow::Result<()>
     } else {
         eprintln!(
             "recweb listening on {local}{}",
-            if secure { " (HTTPS)" } else { " (HTTP, loopback only)" }
+            if secure {
+                " (HTTPS)"
+            } else {
+                " (HTTP, loopback only)"
+            }
         );
     }
 
@@ -280,14 +293,12 @@ pub fn serve(bind: String, idle_exit_secs: u64, dev: bool) -> anyhow::Result<()>
     for incoming in listener.incoming() {
         match incoming {
             Ok(socket) => {
-                if app.open.fetch_add(1, Ordering::SeqCst) >= MOST_OPEN {
-                    app.open.fetch_sub(1, Ordering::SeqCst);
+                let Some(open) = Open::one(&app, &socket) else {
                     continue;
-                }
-                let open = Open(app.clone());
+                };
                 let tls = tls.clone();
                 let served = thread::Builder::new().spawn(move || {
-                    if let Err(error) = connection(&open.0, socket, tls) {
+                    if let Err(error) = connection(&open.app, socket, tls) {
                         if !quiet(&error) {
                             eprintln!("recweb: connection: {error}");
                         }
@@ -363,7 +374,10 @@ pub struct Socket {
 impl Socket {
     /// What is left of the time, as the timeout of the next read or write.
     fn left(&self) -> io::Result<Option<Duration>> {
-        match self.until.map(|until| until.saturating_duration_since(Instant::now())) {
+        match self
+            .until
+            .map(|until| until.saturating_duration_since(Instant::now()))
+        {
             Some(Duration::ZERO) => Err(io::ErrorKind::TimedOut.into()),
             left => Ok(left),
         }
@@ -429,12 +443,9 @@ impl Transport {
         self.socket().tcp.set_read_timeout(Some(timeout))
     }
 
-    pub fn peer(&mut self) -> String {
-        self.socket()
-            .tcp
-            .peer_addr()
-            .map(|address| address.ip().to_canonical().to_string())
-            .unwrap_or_else(|_| "unknown".to_string())
+    pub fn peer(&mut self) -> Option<IpAddr> {
+        let peer = self.socket().tcp.peer_addr().ok()?;
+        Some(peer.ip().to_canonical())
     }
 
     /// Say over TLS that nothing follows, so that the other end can tell a
@@ -473,12 +484,51 @@ impl Write for Transport {
 }
 
 /// One of the connections being served.
-struct Open(Arc<App>);
+struct Open {
+    app: Arc<App>,
+    from: Option<IpAddr>,
+}
+
+impl Open {
+    /// Count this connection; None when there are too many already.
+    fn one(app: &Arc<App>, tcp: &TcpStream) -> Option<Open> {
+        let from = tcp.peer_addr().ok().map(|address| source(address.ip()));
+        let mut open = app.open.lock().ok()?;
+        if open.values().sum::<usize>() >= MOST_OPEN {
+            return None;
+        }
+        let count = open.entry(from).or_default();
+        if *count >= MOST_OPEN_EACH {
+            return None;
+        }
+        *count += 1;
+        Some(Open {
+            app: app.clone(),
+            from,
+        })
+    }
+}
 
 impl Drop for Open {
     fn drop(&mut self) {
-        self.0.saw_a_connection();
-        self.0.open.fetch_sub(1, Ordering::SeqCst);
+        self.app.saw_a_connection();
+        if let Ok(mut open) = self.app.open.lock() {
+            if let Some(count) = open.get_mut(&self.from) {
+                *count -= 1;
+                if *count == 0 {
+                    open.remove(&self.from);
+                }
+            }
+        }
+    }
+}
+
+/// Who an address belongs to, for counting: itself, and for IPv6 its /64,
+/// because one computer has all of those to choose from.
+pub fn source(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(address) => IpAddr::V6((u128::from(address) & !u128::from(u64::MAX)).into()),
+        address => address,
     }
 }
 
@@ -589,7 +639,7 @@ fn housekeeping(app: Arc<App>, idle_exit_secs: u64) {
         // Idle exit: nobody signed in, nothing open, long enough quiet. Runs do
         // not keep it alive; they do not need it.
         if idle_exit_secs > 0
-            && app.open.load(Ordering::SeqCst) == 0
+            && app.open.lock().is_ok_and(|open| open.is_empty())
             && app.signed_in() == 0
             && app.quiet_for() >= Duration::from_secs(idle_exit_secs)
         {

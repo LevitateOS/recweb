@@ -2,7 +2,7 @@
 
 **Version:** 0.3.0 (draft)
 
-**Last Updated:** 2026-12-13
+**Last Updated:** 2026-12-14
 
 recweb is the desktop apps in a browser, plus the pages a server needs. It runs
 on EmberOS, LevitateOS and AcornOS. A Fedora or RHEL administrator who manages
@@ -14,7 +14,11 @@ The screens are in [`design/`](design), and how it gets built is in
 wins.
 
 "Today" under a requirement says what the first commit does. "Needs" names work
-outside recweb.
+outside recweb. "Verified" means seen working on 2026-12-14 on Rocky Linux 10.3,
+EmberOS's base, as PLAN Brief 9 asks: sign-in and attacks with made-up accounts
+in a private mount namespace (PLAN section 7), where `recab`, `recupdate`,
+`systemctl`, `firewall-cmd` and, unless said otherwise, `recipe` were stand-ins.
+Nothing here has been seen on an installed EmberOS yet.
 
 ## 1. What it is
 
@@ -37,8 +41,15 @@ desktop window inside a tab that does not work on a phone.
 `client.cpp` uses, including `--machine-events` and `--stop-on-stdin-close`, so
 progress, "Stop" and refusals behave the same.
 *Status:* implemented in source (`src/ops/` sends machine events, stop,
-`recab keep`, settings reset/restore, and `--discard-changes` when asked);
-runtime verification against real programs is pending (PLAN Brief 9).
+`recab keep`, settings reset/restore, and `--discard-changes` when asked).
+*Verified:* every operation against the stand-ins, with one root and with two
+(`--dev`, curl). With the workspace's real `recipe` in an empty home: install,
+update, remove and Stop in the middle of a download and of an install, with the
+real programs fetched.
+*Still pending:* recipes that build inside Ginux (this computer has none of
+Recipe's installed runtime: `/usr/libexec/recipe`, `/usr/libexec/ginux` and a
+runtime image are missing), and the real `recab`, `recupdate` and
+`recipe --system`, which need an installed EmberOS.
 
 ## 2. What it must match, and what it must beat
 
@@ -79,31 +90,45 @@ ends. This takes the place of the password question the apps get from polkit.
 - Turning it off or signing out does not stop a run that has started.
 
 *Status:* implemented in source: helpers run as the person/root via
-`su`/`sudo`, personal software runs as the person; runtime verification
-pending (PLAN Brief 9).
+`su`/`sudo`, personal software runs as the person.
+*Verified* with the real `su` and `sudo`: on with the right password, refused
+with a wrong one and for an account sudo refuses (in sudo's words, and still
+signed in), off again, and off by itself after 15 minutes in which only the page
+asked. Root's operations are refused before, after and without it; a started
+run goes on. The check found that any program of the person could write to root's
+helper while it was on; the helpers are closed to other programs since then
+(PLAN section 2). A program that already traces the person's programs when the
+helper starts is not stopped by that.
 
 **REQ-5. The password is checked.** Signing in succeeds only with that
 account's own password, asked by the system's own `su`, which recweb runs from an
 account without rights. An account that has no password cannot sign in. Wrong
 attempts are slowed down and logged.
 *Status:* implemented in source per PLAN §2 (prompt-gated `su` from an
-unprivileged account, no-password/expiry/nologin refused); runtime
-verification pending, and it blocks any release until then. See the note below.
+unprivileged account, no-password/expiry/nologin refused).
+*Verified:* every row of the table in PLAN section 2 that concerns recweb, with
+names and passwords made to slip through. Every refusal takes four seconds, says
+the same for an unknown account, a wrong password and an account without one,
+and is logged. Somebody guessing from another address does not keep a person
+out.
+*Still pending:* an account with a second factor, and EmberOS's own PAM files.
 
 **REQ-6. The connection is encrypted.** Passwords never travel in plain text.
 Without a certificate, recweb makes its own and answers only HTTPS, except on
 the loopback address.
 *Status:* implemented in source (HTTPS-first, self-made certificate with
-renewal, loopback-only plain HTTP, redirect on the TLS port); runtime
-verification pending.
+renewal, loopback-only plain HTTP, redirect on the TLS port).
+*Verified:* it makes its certificate at the first start, answers plain HTTP on
+the same port only with a redirect, and uses plain HTTP only on loopback. The
+person cannot read its key.
+*Still pending:* the renewal of a certificate that is about to expire.
 
 > **Sign-in was broken at draft time.** The draft's `src/auth.rs` checked a
 > password with `su -s /bin/sh USER -c true` run as root, where `su` asks root
 > for nothing, so any password opened any account and the terminal page then
 > gave a root shell. The current source follows PLAN §2 instead (unprivileged
-> `su`, prompt-gated password, no-password refused, helpers checked). No image
-> ships recweb yet, and none may before REQ-4 to REQ-6 pass runtime
-> verification (PLAN Brief 9).
+> `su`, prompt-gated password, no-password refused, helpers checked), and REQ-4
+> to REQ-6 were verified by running it on 2026-12-14. No image ships recweb yet.
 
 ## 4. Recipe
 
@@ -117,8 +142,12 @@ for nothing new, and names the ones it leaves out. One failure does not stop
 the rest, and the result reports each program.
 *Needs:* `recipe update` to take several programs, and `recipe --system updates`
 to say what an update for everyone newly asks for; implemented in `tools/recipe`
-source, runtime verification pending. The Recipe app has no such button yet; it
-should get the same one.
+source.
+*Verified:* the button, with the stand-in `recipe`: one run for me and one for
+everyone, and the program that asks for more is left out and named.
+*Still pending:* the same with the real `recipe --system`, which needs an
+installed EmberOS. The Recipe app has no such button yet; it should get the same
+one.
 
 **REQ-9. Installed, in the app's groups.** For me; for everyone in the running
 root; in the other root. The base system is one row with no Update or Remove.
@@ -129,8 +158,11 @@ Browse, a program's page, Sources and Storage follow the app without additions.
 it limits the program afterwards.
 
 "What was done" covers software for everyone as well.
-*Needs:* `recipe --system history`; implemented in `tools/recipe` source,
-runtime verification pending.
+*Needs:* `recipe --system history`; implemented in `tools/recipe` source.
+*Verified:* the groups, marks and history with the stand-in; the history for me
+with the real `recipe`.
+*Still pending:* the real `recipe --system history`, which needs an installed
+EmberOS.
 
 **The catalog is the weak point.** 25 of its recipes run on EmberOS, and none
 is a server such as a web server or a database. No screen makes up for that.
@@ -158,7 +190,12 @@ says the same, in the same words.
 recweb stopping when idle does not stop an update. Opening recweb again shows
 the run. After a restart the page waits for the server and asks to sign in.
 *Status:* implemented in source (runs live in folders with `KillMode=process`,
-follow reads the folder); runtime verification pending.
+follow reads the folder).
+*Verified* with the real `recipe`: the connection was dropped during an install
+and followed again without a gap; recweb was stopped during one, and after its
+next start the run was there from its first line to its end.
+*Still pending:* a run going on when systemd stops the service, and the wait
+for a server that restarts; both need an installed system.
 
 A failure says what stopped, what is unchanged, and what to do next. **Copy for
 agent** copies those facts as text. recweb never starts or contacts an agent.
@@ -177,8 +214,12 @@ asks first.
 **REQ-15. One binary, no requests elsewhere.** The page, its styles and its
 fonts come out of the recweb binary. It wakes on port 9090 and stops when idle,
 unless work runs.
-*Status:* implemented in source (`--idle-exit-secs`, service uses 900);
-runtime verification pending.
+*Status:* implemented in source (`--idle-exit-secs`, service uses 900).
+*Verified:* the page asks no other address for anything; recweb stays while
+somebody is signed in and ends by itself after the last one signed out (seen
+with 8 seconds in place of 900). It took its socket the way systemd hands it
+over.
+*Still pending:* being started by systemd itself, from `recweb.socket`.
 
 **REQ-16. The system's own look.** Colours come from the installed system's
 identity, dark by default, light on request.

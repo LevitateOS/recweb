@@ -77,7 +77,7 @@ These were run on Rocky Linux 10.3 (EmberOS's base) with made-up accounts:
 | `sudo`, wrong password | `Sorry, try again.`, then it reads the next line as another password |
 | `sudo`, account not allowed | `NAME is not in the sudoers file.` |
 
-Six rules follow, and they are not optional:
+Seven rules follow, and they are not optional:
 
 - **The name is never an option.** `su -s /bin/sh -c 'exec /usr/bin/recweb
   session' -- NAME`, with NAME matching `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}`.
@@ -97,6 +97,12 @@ Six rules follow, and they are not optional:
   close-on-exec, so set that at once and remove `LISTEN_FDS`, `LISTEN_PID` and
   `LISTEN_FDNAMES`. Otherwise a signed-in person's helper holds port 9090 and
   can answer other people's sign-ins. (Seen happening on 2026-12-13.)
+- **No other program may reach into a helper.** The person's helper holds the
+  pipe to root's helper, and Linux lets every program of the same account open
+  it through `/proc`: what was written there ran as root (seen on 2026-12-14,
+  from the page's own terminal). So the server and the helpers make themselves
+  non-dumpable before anything else. This does not stop a program that was
+  already tracing the helper when it started.
 
 An account of LDAP or SSSD signs in when the system's PAM rules for `su` let it.
 Its name, home and shell come from `getent`, because a static program reads only
@@ -326,7 +332,8 @@ request is answered only with the method of the table above (a `GET` that signs
 out or turns something off would escape the `Origin` check); every
 `POST` and the WebSocket must carry an `Origin` equal to the host asked for;
 a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they
-arrive within 15 seconds (30 with the body); at most 256 connections are open. A request the page makes
+arrive within 15 seconds (30 with the body); at most 256 connections are open, and 64 from one address (for IPv6, from one /64).
+A request without a `Host` is refused. A request the page makes
 by itself (reading again after a run, on coming back to the tab) carries
 `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback
 without TLS the cookie has no `Secure`, and only the hosts `localhost`,
@@ -470,8 +477,14 @@ The part that must not be wrong. Section 2 is the specification, 3.1, 3.3 and
   `README.md`). One that recweb did not make is
   used and never replaced, expired or not. Plain HTTP on the TLS port answers with a redirect.
 - **Signing in.** As in section 2. Refuse `root` ("Sign in as yourself, then
-  turn on administrator access"). Refuse to serve at all when recweb itself runs as root. One attempt at a time per account,
-  two seconds before a refusal is told, and at most ten at once. Log account,
+  turn on administrator access"). Refuse to serve at all when recweb itself runs as root. From one address
+  (for IPv6, one /64) an account is tried once at a time and four accounts at
+  once; 32 in all. Another address does not count against an account, or whoever
+  keeps guessing a name would keep its owner out. Every refusal is told after
+  four seconds: PAM waits up to three after a wrong password and not at all for
+  an unknown account. An account without a password gets the words of a wrong
+  one; the log has the reason. Signing in again ends the session that the
+  browser's cookie named. Log account,
   address and result. Log a name that is no account as "unknown account": people
   type their password into the wrong field.
 - **Sessions.** In memory. Ended by signing out, after 12 hours, or when the
@@ -480,14 +493,15 @@ The part that must not be wrong. Section 2 is the specification, 3.1, 3.3 and
   session --root`. If no prompt comes, sudo's rules ask for none; that is
   allowed. `bad-password` on `Sorry, try again.`; otherwise `not-allowed` with
   sudo's last line. Off by request, at sign-out, and after 15 minutes without a
-  request the person made (following a run does not count).
+  request the person made (following a run does not count). One password at a
+  time per session.
 - **Runs.** 3.3 as written. Following a run reads the folder, so it works for a
   run that an earlier recweb started.
 - **Idle exit.** Ends after `--idle-exit-secs` with nobody signed in and no open
   connection. Runs do not keep it alive; they do not need it.
 - **`--dev`.** Loopback and plain HTTP only. Starts `recweb session --dev`
   directly, as whoever runs it, with no sign-in. Administrator access starts
-  `$RECWEB_ADMIN_HELPER recweb session --root --dev`, which need not be root. It
+  `$RECWEB_ADMIN_HELPER PATH-OF-RECWEB session --root --dev`, which need not be root. It
   prints an address with a random token once, and that address sets the session
   cookie; without it nothing is answered. Pass `--dev` on to `src/ops.rs`, which
   reads the variables (brief 2), and keep root's runs in `$RECWEB_RUNS`.

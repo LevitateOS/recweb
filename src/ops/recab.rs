@@ -66,7 +66,11 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
             arguments.push("--json".to_string());
             read(&programs.recab, arguments, Single::Json(Schema::Version(1)))
         }
-        "recab.keep" => read(&programs.recab, words(&["keep", "--json"]), Single::Json(Schema::Version(1))),
+        "recab.keep" => read(
+            &programs.recab,
+            words(&["keep", "--json"]),
+            Single::Json(Schema::Version(1)),
+        ),
         "recab.settings-reset" => {
             let path = call.text("path").unwrap_or_default();
             read(

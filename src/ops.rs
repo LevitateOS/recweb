@@ -632,7 +632,10 @@ impl Call {
     }
 
     pub fn flag(&self, name: &str) -> bool {
-        self.args.get(name).and_then(Value::as_bool).unwrap_or(false)
+        self.args
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// `keep`: true, false, or absent.
@@ -729,17 +732,16 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
             let mut checked = Vec::with_capacity(list.len());
             for item in list {
                 let text = item.as_str().ok_or_else(|| wrong("a list of names"))?;
-                let name = qualified_name(text).ok_or_else(|| {
-                    bad_request(format!("`{text}` is not a recipe name."))
-                })?;
+                let name = qualified_name(text)
+                    .ok_or_else(|| bad_request(format!("`{text}` is not a recipe name.")))?;
                 checked.push(Value::String(name));
             }
             Ok(Value::Array(checked))
         }
         Kind::Name => {
             let text = value.as_str().ok_or_else(|| wrong("a name"))?;
-            let name =
-                qualified_name(text).ok_or_else(|| bad_request(format!("`{text}` is not a name.")))?;
+            let name = qualified_name(text)
+                .ok_or_else(|| bad_request(format!("`{text}` is not a name.")))?;
             Ok(Value::String(name))
         }
         Kind::Source => {
@@ -790,7 +792,9 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
             Ok(Value::String(text.into()))
         }
         Kind::Port => {
-            let text = value.as_str().ok_or_else(|| wrong("a port and its protocol"))?;
+            let text = value
+                .as_str()
+                .ok_or_else(|| wrong("a port and its protocol"))?;
             if !port(text) {
                 return Err(bad_request(format!(
                     "`{text}` is not a port and its protocol, as in `8443/tcp`."
@@ -827,7 +831,9 @@ fn check_value(op: &'static Op, argument: &Argument, value: &Value) -> Result<Va
             _ => Err(wrong("`start`, `stop`, `restart`, `enable` or `disable`")),
         },
         Kind::Priority => {
-            let number = value.as_u64().ok_or_else(|| wrong("a priority from 0 to 7"))?;
+            let number = value
+                .as_u64()
+                .ok_or_else(|| wrong("a priority from 0 to 7"))?;
             if number > 7 {
                 return Err(wrong("a priority from 0 to 7"));
             }
@@ -893,9 +899,9 @@ fn unit_name(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 256
         && !text.starts_with('-')
-        && text.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"@._:-+\\".contains(&byte)
-        })
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"@._:-+\\".contains(&byte))
 }
 
 fn simple_name(text: &str, most: usize) -> bool {
@@ -943,10 +949,9 @@ fn port(text: &str) -> bool {
     let Some((number, protocol)) = text.split_once('/') else {
         return false;
     };
-    number
-        .parse::<u16>()
-        .ok()
-        .is_some_and(|number| number != 0)
+    // Digits only: `parse` takes a sign as well.
+    number.bytes().all(|byte| byte.is_ascii_digit())
+        && number.parse::<u16>().is_ok_and(|number| number != 0)
         && matches!(protocol, "tcp" | "udp" | "sctp" | "dccp")
 }
 
@@ -1056,13 +1061,18 @@ pub(crate) enum Single {
 #[derive(Debug)]
 pub(crate) enum Own {
     /// `ab`: two roots or one, from `Programs::ab`.
-    About { ab: bool },
+    About {
+        ab: bool,
+    },
     Who,
     Services,
     Logs(system::LogQuery),
     Disks,
     Network,
-    Release { state: PathBuf, release: PathBuf },
+    Release {
+        state: PathBuf,
+        release: PathBuf,
+    },
 }
 
 impl Read {
@@ -1225,9 +1235,8 @@ fn json_answer(argv: &[String], stdout: &str, schema: Schema) -> Result<Value, F
         })
         .with_command(argv)
     })?;
-    check_schema(&value, schema, "answered").map_err(|problem| {
-        failed(format!("`{}` {problem}", describe(argv))).with_command(argv)
-    })?;
+    check_schema(&value, schema, "answered")
+        .map_err(|problem| failed(format!("`{}` {problem}", describe(argv))).with_command(argv))?;
     Ok(value)
 }
 
@@ -1567,13 +1576,8 @@ fn drain(fd: i32, into: &mut Vec<u8>, cap: usize, discard: bool) -> Drain {
     let mut buffer = [0u8; 16 * 1024];
     let mut taken = 0;
     loop {
-        let read = unsafe {
-            libc::read(
-                fd,
-                buffer.as_mut_ptr().cast::<libc::c_void>(),
-                buffer.len(),
-            )
-        };
+        let read =
+            unsafe { libc::read(fd, buffer.as_mut_ptr().cast::<libc::c_void>(), buffer.len()) };
         if read > 0 {
             let read = read as usize;
             let room = cap.saturating_sub(into.len());
@@ -1642,10 +1646,7 @@ pub(crate) fn what_it_said(out: &Out) -> Failure {
     if let Some(signal) = out.signal {
         return Failure {
             kind: FailureKind::Failed,
-            text: format!(
-                "`{}` was ended by signal {signal}.",
-                describe(&out.argv)
-            ),
+            text: format!("`{}` was ended by signal {signal}.", describe(&out.argv)),
             command: Some(describe(&out.argv)),
             code: None,
         };
@@ -1657,15 +1658,12 @@ pub(crate) fn what_it_said(out: &Out) -> Failure {
     };
     let mut text = String::new();
     if let Some(payload) = error_payload(&out.stderr) {
-        let class = payload
-            .get("class")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                payload
-                    .get("failure")
-                    .and_then(|failure| failure.get("class"))
-                    .and_then(Value::as_str)
-            });
+        let class = payload.get("class").and_then(Value::as_str).or_else(|| {
+            payload
+                .get("failure")
+                .and_then(|failure| failure.get("class"))
+                .and_then(Value::as_str)
+        });
         if let Some(message) = payload.get("message").and_then(Value::as_str) {
             text = message.to_string();
         }

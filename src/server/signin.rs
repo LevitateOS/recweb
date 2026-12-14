@@ -7,42 +7,47 @@ use super::{App, Session};
 use crate::session::{self, Link, Spawn, StartError};
 use crate::wire::{Failure, FailureKind};
 use std::collections::HashSet;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The most sign-ins being tried at the same time.
-const AT_ONCE: usize = 10;
-/// How long a refusal takes to be told.
-const SLOW: Duration = Duration::from_secs(2);
+/// The most sign-ins being tried at the same time, in all and from one address.
+const AT_ONCE: usize = 32;
+const AT_ONCE_EACH: usize = 4;
+/// How long every refusal takes to be told. PAM waits up to 3 seconds after a
+/// wrong password and not at all for an unknown account, so anything shorter
+/// than that tells which accounts there are.
+const SLOW: Duration = Duration::from_secs(4);
 
-/// The accounts being tried: each once at a time, and ten in all.
+/// The accounts being tried, by where from. One address tries an account once
+/// at a time. Another address does not count there: otherwise whoever keeps
+/// guessing a name keeps its owner out.
 #[derive(Default)]
-pub struct Limits(Mutex<HashSet<String>>);
+pub struct Limits(Mutex<HashSet<(Option<IpAddr>, String)>>);
 
 impl Limits {
-    fn enter(&self, user: &str) -> Option<Trying<'_>> {
-        let mut accounts = self.0.lock().ok()?;
-        if accounts.len() >= AT_ONCE || !accounts.insert(user.to_string()) {
+    fn enter(&self, peer: Option<IpAddr>, user: &str) -> Option<Trying<'_>> {
+        let key = (peer.map(super::source), user.to_string());
+        let mut trying = self.0.lock().ok()?;
+        let here = trying.iter().filter(|(from, _)| *from == key.0).count();
+        if trying.len() >= AT_ONCE || here >= AT_ONCE_EACH || !trying.insert(key.clone()) {
             return None;
         }
-        Some(Trying {
-            limits: self,
-            user: user.to_string(),
-        })
+        Some(Trying { limits: self, key })
     }
 }
 
 struct Trying<'a> {
     limits: &'a Limits,
-    user: String,
+    key: (Option<IpAddr>, String),
 }
 
 impl Drop for Trying<'_> {
     fn drop(&mut self) {
-        if let Ok(mut accounts) = self.limits.0.lock() {
-            accounts.remove(&self.user);
+        if let Ok(mut trying) = self.limits.0.lock() {
+            trying.remove(&self.key);
         }
     }
 }
@@ -62,47 +67,47 @@ fn valid_name(user: &str) -> bool {
 /// their password there.
 const UNKNOWN: &str = "?";
 
-fn log(peer: &str, user: &str, result: &str) {
+fn log(peer: Option<IpAddr>, user: &str, result: &str) {
+    let peer = peer.map_or_else(|| "unknown".to_string(), |peer| peer.to_string());
     eprintln!("recweb sign-in: address={peer} account={user} result={result}");
 }
 
 /// Sign one person in: the helper runs as them, and the session starts only
-/// when it says hello as them and not as root.
+/// when it says hello as them and not as root. Every refusal takes the same
+/// time, so that it says nothing more than its words do, and nobody fills the
+/// log faster than that.
 pub fn attempt(
     app: &Arc<App>,
     user: &str,
     password: &str,
-    peer: &str,
+    peer: Option<IpAddr>,
 ) -> Result<Arc<Session>, Failure> {
-    if user == "root" {
-        log(peer, user, "root refused");
-        return Err(Failure::new(
-            FailureKind::NotAllowed,
-            "Sign in as yourself, then turn on administrator access.",
-        ));
-    }
-    if !valid_name(user) {
-        log(peer, UNKNOWN, "unreadable account name");
-        return Err(Failure::new(
-            FailureKind::BadPassword,
-            "The account name and password do not match.",
-        ));
-    }
-    let Some(_trying) = app.limits.enter(user) else {
-        log(peer, UNKNOWN, "already being tried");
-        return Err(Failure::new(
-            FailureKind::NotAllowed,
-            "A sign-in for that account is already being tried, or too many are being tried at \
-             once. Try again in a moment.",
-        ));
-    };
-
     let started = Instant::now();
-    let link = match become_person(user, password) {
+    // Held until the refusal is told, not until `su` has ended.
+    let trying = app
+        .limits
+        .enter(peer, if valid_name(user) { user } else { UNKNOWN });
+    let link = match trying {
+        Some(_) => become_person(user, password),
+        None => Err(Refused {
+            failure: Failure::new(
+                FailureKind::NotAllowed,
+                "A sign-in for that account is already being tried from your address, or too many \
+                 are being tried at once. Try again in a moment.",
+            ),
+            result: "already being tried",
+            known: false,
+        }),
+    };
+    let link = match link {
         Ok(link) => link,
         Err(refused) => {
             thread::sleep(SLOW.saturating_sub(started.elapsed()));
-            log(peer, if refused.known { user } else { UNKNOWN }, refused.result);
+            log(
+                peer,
+                if refused.known { user } else { UNKNOWN },
+                refused.result,
+            );
             return Err(refused.failure);
         }
     };
@@ -126,6 +131,23 @@ struct Refused {
 
 /// Start a helper as this person, through `su`.
 fn become_person(user: &str, password: &str) -> Result<Link, Refused> {
+    if user == "root" {
+        return Err(Refused {
+            failure: Failure::new(
+                FailureKind::NotAllowed,
+                "Sign in as yourself, then turn on administrator access.",
+            ),
+            result: "root refused",
+            known: true,
+        });
+    }
+    if !valid_name(user) {
+        return Err(Refused {
+            failure: no_match(),
+            result: "unreadable account name",
+            known: false,
+        });
+    }
     if !session::one_password(password) {
         return Err(Refused {
             failure: no_match(),
@@ -174,6 +196,7 @@ fn start_session(app: &App, user: String, link: Link) -> std::io::Result<Arc<Ses
         link: Arc::new(link),
         started: Instant::now(),
         admin: Mutex::new(None),
+        asking: Mutex::new(()),
     });
     app.insert(session.clone());
     Ok(session)
@@ -251,14 +274,9 @@ fn refusal(error: StartError) -> Refused {
             "could not start su",
             false,
         ),
-        StartError::NoPassword => (
-            not_allowed(
-                "That account has no password set, so it cannot sign in here. Ask an \
-                 administrator to set one, then try again.",
-            ),
-            "no password set",
-            true,
-        ),
+        // Anybody can ask this, with any password: that an account is open is
+        // for the log, not for them.
+        StartError::NoPassword => (no_match(), "no password set", true),
         StartError::NoAnswer { said } => (
             if said.is_empty() {
                 not_allowed("The sign-in gave no answer. Try again, or use SSH.")

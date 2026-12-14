@@ -334,7 +334,11 @@ fn about(read: &Ctx, ab: bool) -> Result<Value, Failure> {
             .map(|count| count.get() as u32)
             .unwrap_or(1),
         memory: Memory {
-            total: memory.get("MemTotal").copied().unwrap_or(0).saturating_mul(1024),
+            total: memory
+                .get("MemTotal")
+                .copied()
+                .unwrap_or(0)
+                .saturating_mul(1024),
             available: memory
                 .get("MemAvailable")
                 .copied()
@@ -348,8 +352,16 @@ fn about(read: &Ctx, ab: bool) -> Result<Value, Failure> {
                 .saturating_mul(1024),
         },
         swap: Swap {
-            total: memory.get("SwapTotal").copied().unwrap_or(0).saturating_mul(1024),
-            free: memory.get("SwapFree").copied().unwrap_or(0).saturating_mul(1024),
+            total: memory
+                .get("SwapTotal")
+                .copied()
+                .unwrap_or(0)
+                .saturating_mul(1024),
+            free: memory
+                .get("SwapFree")
+                .copied()
+                .unwrap_or(0)
+                .saturating_mul(1024),
         },
         failed: failed_units,
     };
@@ -396,7 +408,11 @@ fn meminfo() -> std::collections::HashMap<String, u64> {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };
-        if let Some(kilobytes) = rest.split_whitespace().next().and_then(|word| word.parse().ok()) {
+        if let Some(kilobytes) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|word| word.parse().ok())
+        {
             values.insert(name.trim().to_string(), kilobytes);
         }
     }
@@ -468,14 +484,16 @@ fn who(_read: &Ctx) -> Result<Value, Failure> {
 
 /// The text of a NUL-padded field.
 fn c_text(field: &[u8]) -> String {
-    let end = field.iter().position(|byte| *byte == 0).unwrap_or(field.len());
+    let end = field
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(field.len());
     String::from_utf8_lossy(&field[..end]).trim().to_string()
 }
 
 fn process_exists(pid: i32) -> bool {
     let result = unsafe { libc::kill(pid, 0) };
-    result == 0
-        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 // -------------------------------------------------------------- services.list
@@ -715,10 +733,12 @@ fn logs(read: &Ctx, query: &LogQuery) -> Result<Value, Failure> {
     };
     let until = moment.map(|micros| format!("@{}.{:06}", micros / 1_000_000, micros % 1_000_000));
     let argv = log_command(query, until.as_deref());
-    let unavailable = |why: String| value(LogsRead::Missing {
-        available: false,
-        why,
-    });
+    let unavailable = |why: String| {
+        value(LogsRead::Missing {
+            available: false,
+            why,
+        })
+    };
     let out = match read.try_words(&argv) {
         Ok(out) => out,
         // No journalctl on this system: that is an answer.
@@ -1226,9 +1246,8 @@ fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, Failure> {
             path.display()
         ))
     })?;
-    super::check_schema(&value, Schema::Plain(1), "says").map_err(|problem| {
-        failed(format!("The file {} {problem}", path.display()))
-    })?;
+    super::check_schema(&value, Schema::Plain(1), "says")
+        .map_err(|problem| failed(format!("The file {} {problem}", path.display())))?;
     match value {
         Value::Object(map) => Ok(Some(map)),
         _ => unreachable!("check_schema accepts only objects"),

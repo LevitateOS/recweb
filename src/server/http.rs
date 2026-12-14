@@ -81,7 +81,10 @@ fn read_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Strin
     if line.last() == Some(&b'\r') {
         line.pop();
     }
-    if line.iter().any(|byte| byte.is_ascii_control() && *byte != b'\t') {
+    if line
+        .iter()
+        .any(|byte| byte.is_ascii_control() && *byte != b'\t')
+    {
         return Err(bad("a control character in the request"));
     }
     Ok(Some(String::from_utf8_lossy(&line).into_owned()))
@@ -142,6 +145,9 @@ pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
         }
     }
 
+    if headers.get("host").is_none_or(|host| host.is_empty()) {
+        return Err(bad("the request names no Host"));
+    }
     if headers.contains_key("transfer-encoding") {
         return Err(bad("chunked request bodies are not accepted"));
     }

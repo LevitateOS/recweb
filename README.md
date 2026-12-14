@@ -40,7 +40,12 @@ rights: the password is written only after `Password: ` was seen, the session
 starts as the person who typed it, and an account without a password or whose
 password has expired is refused. Root may not sign in. What cannot be done
 this way — changing an expired password, a second factor — is said in the
-message; the person can use SSH.
+message; the person can use SSH. An account without a password is refused in
+the words of a wrong password; the journal has the reason.
+
+Every refusal takes four seconds, whatever the reason. From one address an
+account is tried once at a time, four accounts at once; 32 in all. No account
+is ever locked by recweb.
 
 **Administrator access** is the second, one-time question in the top bar. It
 starts root's helper through `sudo -k -S`, and from then on changes for the

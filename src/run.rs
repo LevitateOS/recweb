@@ -326,7 +326,13 @@ fn run(task: &RunTask, root: bool, dir: &Path, begun: Begun) {
     write_end(dir, root, code, signal, answer);
 }
 
-fn write_end(dir: &Path, root: bool, code: Option<i32>, signal: Option<i32>, answer: Option<Value>) {
+fn write_end(
+    dir: &Path,
+    root: bool,
+    code: Option<i32>,
+    signal: Option<i32>,
+    answer: Option<Value>,
+) {
     let end = RunEnd {
         code,
         signal,
