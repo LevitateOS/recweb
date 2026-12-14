@@ -428,10 +428,11 @@ Start every agent under a time limit and do not poll it.
 
 Set up the files of sections 3 and 5 so that the others never touch a shared one.
 
-- `Cargo.toml`: drop `sha1` only if the WebSocket handshake gets it elsewhere.
-  Add `rustls` (0.23, no default features; `ring`, `std`, `tls12`) and `rcgen`
-  (no default features; `ring`, `pem`). `ring` is already in the workspace and
-  builds for musl; `aws-lc-rs` must not come in.
+- `Cargo.toml`: drop `sha1` only if the WebSocket handshake gets it elsewhere
+  (it does not: `src/server/sockets.rs` computes the accept key with it, so it
+  stays). Add `rustls` (0.23, no default features; `ring`, `std`, `tls12`) and
+  `rcgen` (no default features; `ring`, `pem`). `ring` is already in the
+  workspace and builds for musl; `aws-lc-rs` must not come in.
 - `src/main.rs`: the commands `recweb` (serve: `--bind`, `--idle-exit-secs`,
   `--dev`), `recweb session [--root] [--dev]`, `recweb run`. Declares every
   module, and nothing else.
@@ -465,7 +466,8 @@ The part that must not be wrong. Section 2 is the specification, 3.1, 3.3 and
 - **Server.** Systemd socket or `--bind`. HTTPS with `rustls` on every address
   except loopback. The certificate is `/var/lib/recweb/server.{crt,key}`; without
   one, make one for the host name and its addresses, valid for two years, made
-  again at the next start when it has expired. One that recweb did not make is
+  again at the next start when it has expired or has less than a week left (see
+  `README.md`). One that recweb did not make is
   used and never replaced, expired or not. Plain HTTP on the TLS port answers with a redirect.
 - **Signing in.** As in section 2. Refuse `root` ("Sign in as yourself, then
   turn on administrator access"). Refuse to serve at all when recweb itself runs as root. One attempt at a time per account,

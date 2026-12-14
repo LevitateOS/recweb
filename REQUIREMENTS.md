@@ -36,9 +36,9 @@ desktop window inside a tab that does not work on a phone.
 **REQ-3. The same commands.** A change runs with the arguments the app's
 `client.cpp` uses, including `--machine-events` and `--stop-on-stdin-close`, so
 progress, "Stop" and refusals behave the same.
-*Today:* no machine events, no stop, no `recab keep`, and no way to reset or
-restore settings. The page never sends `--discard-changes`, which the server
-side accepts.
+*Status:* implemented in source (`src/ops/` sends machine events, stop,
+`recab keep`, settings reset/restore, and `--discard-changes` when asked);
+runtime verification against real programs is pending (PLAN Brief 9).
 
 ## 2. What it must match, and what it must beat
 
@@ -78,25 +78,32 @@ ends. This takes the place of the password question the apps get from polkit.
   it.
 - Turning it off or signing out does not stop a run that has started.
 
-*Today:* everything runs as root, and "personal" software is root's.
+*Status:* implemented in source: helpers run as the person/root via
+`su`/`sudo`, personal software runs as the person; runtime verification
+pending (PLAN Brief 9).
 
 **REQ-5. The password is checked.** Signing in succeeds only with that
 account's own password, asked by the system's own `su`, which recweb runs from an
 account without rights. An account that has no password cannot sign in. Wrong
 attempts are slowed down and logged.
-*Today:* broken, and it blocks any release. See the note below.
+*Status:* implemented in source per PLAN §2 (prompt-gated `su` from an
+unprivileged account, no-password/expiry/nologin refused); runtime
+verification pending, and it blocks any release until then. See the note below.
 
 **REQ-6. The connection is encrypted.** Passwords never travel in plain text.
 Without a certificate, recweb makes its own and answers only HTTPS, except on
 the loopback address.
-*Today:* plain HTTP on every address.
+*Status:* implemented in source (HTTPS-first, self-made certificate with
+renewal, loopback-only plain HTTP, redirect on the TLS port); runtime
+verification pending.
 
-> **Sign-in today lets anyone in.** `src/auth.rs` checks a password with
-> `su -s /bin/sh USER -c true`, and `recweb.service` runs as root. That command
-> was run on Rocky Linux 10.3 as root with a wrong password, and it succeeded:
-> `su` asks root for nothing. So any password opens any account, and the terminal
-> page then gives a root shell. No image ships recweb yet, and none may before
-> REQ-4 to REQ-6 are met.
+> **Sign-in was broken at draft time.** The draft's `src/auth.rs` checked a
+> password with `su -s /bin/sh USER -c true` run as root, where `su` asks root
+> for nothing, so any password opened any account and the terminal page then
+> gave a root shell. The current source follows PLAN §2 instead (unprivileged
+> `su`, prompt-gated password, no-password refused, helpers checked). No image
+> ships recweb yet, and none may before REQ-4 to REQ-6 pass runtime
+> verification (PLAN Brief 9).
 
 ## 4. Recipe
 
@@ -109,8 +116,9 @@ what is new, and Update starts from there.
 for nothing new, and names the ones it leaves out. One failure does not stop
 the rest, and the result reports each program.
 *Needs:* `recipe update` to take several programs, and `recipe --system updates`
-to say what an update for everyone newly asks for; today it refuses both. The
-Recipe app has no such button yet; it should get the same one.
+to say what an update for everyone newly asks for; implemented in `tools/recipe`
+source, runtime verification pending. The Recipe app has no such button yet; it
+should get the same one.
 
 **REQ-9. Installed, in the app's groups.** For me; for everyone in the running
 root; in the other root. The base system is one row with no Update or Remove.
@@ -121,9 +129,10 @@ Browse, a program's page, Sources and Storage follow the app without additions.
 it limits the program afterwards.
 
 "What was done" covers software for everyone as well.
-*Needs:* `recipe --system history`, which Recipe refuses today.
+*Needs:* `recipe --system history`; implemented in `tools/recipe` source,
+runtime verification pending.
 
-**The catalog is the weak point.** 25 of its 73 recipes run on EmberOS, and none
+**The catalog is the weak point.** 25 of its recipes run on EmberOS, and none
 is a server such as a web server or a database. No screen makes up for that.
 *Needs:* recipes.
 
@@ -148,7 +157,8 @@ says the same, in the same words.
 **REQ-12. Work outlives the page.** Closing the browser, losing the network, or
 recweb stopping when idle does not stop an update. Opening recweb again shows
 the run. After a restart the page waits for the server and asks to sign in.
-*Today:* runs live in the memory of recweb's own process.
+*Status:* implemented in source (runs live in folders with `KillMode=process`,
+follow reads the folder); runtime verification pending.
 
 A failure says what stopped, what is unchanged, and what to do next. **Copy for
 agent** copies those facts as text. recweb never starts or contacts an agent.
@@ -167,7 +177,8 @@ asks first.
 **REQ-15. One binary, no requests elsewhere.** The page, its styles and its
 fonts come out of the recweb binary. It wakes on port 9090 and stops when idle,
 unless work runs.
-*Today:* `--idle-exit-secs` is accepted and does nothing.
+*Status:* implemented in source (`--idle-exit-secs`, service uses 900);
+runtime verification pending.
 
 **REQ-16. The system's own look.** Colours come from the installed system's
 identity, dark by default, light on request.
@@ -187,8 +198,8 @@ alone.
 
 ## 9. Open decisions
 
-1. Does administrator access also end after a time without use? The design says
-   15 minutes.
+1. Does administrator access also end after a time without use? The design and
+   the code say 15 minutes; awaiting owner confirmation.
 2. Is port 9090 open on a fresh EmberOS? Its firewall lets in ssh, DHCPv6 and
    mDNS only.
 3. Who builds unattended updates, Recipe or recab, and when? Cockpit has them,
