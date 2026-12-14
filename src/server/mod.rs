@@ -653,7 +653,10 @@ fn housekeeping(app: Arc<App>, idle_exit_secs: u64) {
 pub fn status_for(failure: &Failure) -> u16 {
     match failure.kind {
         FailureKind::BadRequest => 400,
-        FailureKind::BadPassword | FailureKind::NotAllowed | FailureKind::NeedsAdmin => 403,
+        FailureKind::BadPassword
+        | FailureKind::NotAllowed
+        | FailureKind::NeedsAdmin
+        | FailureKind::AskAgent => 403,
         FailureKind::Refused => 409,
         FailureKind::Gone => 410,
         FailureKind::Failed => 500,

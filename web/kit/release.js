@@ -1,9 +1,8 @@
 // The release of the whole system: whether a newer one exists, the page of a
 // release run, and the question before a restart. Brief 5.
 //
-// The pieces the Roots, Updater and Overview pages share live here too: the
-// sentence about administrator access, what a finished run said, and the
-// restart.
+// The pieces the Roots, Updater and Overview pages share live here too: what a
+// finished run said, and the restart.
 //
 // releaseState(known)
 //   What `ReleaseCheck::useFiles` makes of the two files `release.known`
@@ -41,7 +40,8 @@ import { ask, change, follow, hello, runs, stop } from "../api.js";
 import { el } from "./dom.js";
 import { button, copyForAgent, panel, problem, say, stack } from "./panel.js";
 import { before } from "./before.js";
-import { backOf, track } from "./run.js";
+import { backOf, drawOwn, track } from "./run.js";
+import { adminLine } from "./shell.js";
 import { bar, sequence } from "./steps.js";
 import { bytes, cap, eventLine, plain, quiet, refusalText, when } from "./words.js";
 import { go, flash, setStatus } from "./frame.js";
@@ -49,15 +49,8 @@ import { go, flash, setStatus } from "./frame.js";
 // Where recupdate says what a stale or refused channel means (`CHANNEL_HELP_URL`).
 const CHANNEL_HELP = "https://levitateos.org/security/channel";
 
-// What the person is told about the password, as it is now. Asked when the
-// question is built, because administrator access can be turned on or off
-// between two pages.
-export async function adminLine() {
-  const said = await quiet(hello());
-  return said && said.admin
-    ? "Administrator access is on, so no password is asked."
-    : "Administrator access is off: your password is asked first.";
-}
+// A release run has its own page; every other is drawn by the kit's run.js.
+drawOwn((op) => op === "recab.update" || op === "release.apply", releaseRun);
 
 // ------------------------------------------------------------- the words
 

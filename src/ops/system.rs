@@ -3,19 +3,322 @@
 //! what those commands and the files say.
 
 use super::{
-    failed, tool, About, Call, Ctx, DisksRead, Firewall, Link, LogLine, LogsRead, Memory, Mount,
-    NetworkRead, Open, OpenKind, Os, Own, Prepared, Programs, Read, Schema, Service, ServicesList,
-    Single, Swap, Trouble, WhoElse, WhoElseList, Zone, READ_LIMIT,
+    About, DisksRead, Firewall, Link, LogLine, LogsRead, Memory, Mount, NetworkRead, Open,
+    OpenKind, Os, Programs, Service, ServicesList, Swap, WhoElse, WhoElseList, Zone,
 };
 use crate::wire::{EventSink, Failure, RunTask};
+use recmcp::ops::{
+    self, bad_request, failed, readable, tool, wrong, Answer, Argument, Call, Context, Ctx, Kind,
+    Op, Prepared, Read, Schema, Single, Trouble, Who, READ_LIMIT,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failure> {
+pub static OPS: &[Op] = &[
+    Op {
+        name: "release.check",
+        arguments: &[],
+        who: Who::Person,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "release.known",
+        arguments: &[],
+        who: Who::Person,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "release.apply",
+        arguments: &[],
+        who: Who::Root,
+        answer: Answer::Run {
+            events: EventSink::Stdout,
+            stoppable: false,
+        },
+        changes: true,
+        build,
+    },
+    Op {
+        name: "system.about",
+        arguments: &[],
+        who: Who::Person,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "system.who",
+        arguments: &[],
+        who: Who::Person,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "system.restart",
+        arguments: &[],
+        who: Who::Root,
+        answer: Answer::Json,
+        changes: true,
+        build,
+    },
+    Op {
+        name: "services.list",
+        arguments: &[Argument::new("port_used", PORT_NUMBER).optional()],
+        who: Who::Person,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "services.do",
+        arguments: &[Argument::new("action", ACTION), Argument::new("unit", UNIT)],
+        who: Who::Root,
+        answer: Answer::Json,
+        changes: true,
+        build,
+    },
+    Op {
+        name: "logs.read",
+        arguments: &[
+            Argument::new("unit", UNIT).optional(),
+            Argument::new("priority", PRIORITY).optional(),
+            Argument::new("since", SINCE).optional(),
+            Argument::new("text", Kind::Text).optional(),
+            Argument::new("before", CURSOR).optional(),
+            Argument::new("after", CURSOR).optional(),
+        ],
+        who: Who::Best,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "disks.read",
+        arguments: &[],
+        who: Who::Person,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "network.read",
+        arguments: &[Argument::new("port_used", PORT_NUMBER).optional()],
+        who: Who::Best,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "network.port",
+        arguments: &[
+            Argument::new("open", Kind::Bool),
+            Argument::new("zone", ZONE),
+            Argument::new("port", PORT),
+        ],
+        who: Who::Root,
+        answer: Answer::Json,
+        changes: true,
+        build,
+    },
+    Op {
+        name: "network.service",
+        arguments: &[
+            Argument::new("open", Kind::Bool),
+            Argument::new("zone", ZONE),
+            Argument::new("name", SERVICE),
+        ],
+        who: Who::Root,
+        answer: Answer::Json,
+        changes: true,
+        build,
+    },
+];
+
+// What only these rows hold, beside the kinds every program has.
+const UNIT: Kind = Kind::Other(unit);
+const ZONE: Kind = Kind::Other(zone);
+const SERVICE: Kind = Kind::Other(service);
+const PORT: Kind = Kind::Other(port_and_protocol);
+const PORT_NUMBER: Kind = Kind::Other(port_number);
+const ACTION: Kind = Kind::Other(action);
+const PRIORITY: Kind = Kind::Other(priority);
+const SINCE: Kind = Kind::Other(since);
+const CURSOR: Kind = Kind::Other(cursor);
+
+fn unit(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| wrong(op, argument, "a unit"))?;
+    if !unit_name(text) {
+        return Err(bad_request(format!("`{text}` is not a unit.")));
+    }
+    Ok(Value::String(text.into()))
+}
+
+fn zone(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| wrong(op, argument, "a zone"))?;
+    if !simple_name(text, 64) {
+        return Err(bad_request(format!("`{text}` is not a zone.")));
+    }
+    Ok(Value::String(text.into()))
+}
+
+fn service(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| wrong(op, argument, "a firewall service"))?;
+    if !simple_name(text, 64) {
+        return Err(bad_request(format!("`{text}` is not a service.")));
+    }
+    Ok(Value::String(text.into()))
+}
+
+fn port_and_protocol(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| wrong(op, argument, "a port and its protocol"))?;
+    if !port(text) {
+        return Err(bad_request(format!(
+            "`{text}` is not a port and its protocol, as in `8443/tcp`."
+        )));
+    }
+    Ok(Value::String(text.into()))
+}
+
+fn port_number(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let number = value
+        .as_u64()
+        .ok_or_else(|| wrong(op, argument, "a port number"))?;
+    let number = u16::try_from(number)
+        .ok()
+        .filter(|number| *number != 0)
+        .ok_or_else(|| wrong(op, argument, "a port number"))?;
+    Ok(Value::from(number))
+}
+
+fn action(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    match value.as_str() {
+        Some(action @ ("start" | "stop" | "restart" | "enable" | "disable")) => {
+            Ok(Value::String(action.into()))
+        }
+        _ => Err(wrong(
+            op,
+            argument,
+            "`start`, `stop`, `restart`, `enable` or `disable`",
+        )),
+    }
+}
+
+fn priority(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let number = value
+        .as_u64()
+        .ok_or_else(|| wrong(op, argument, "a priority from 0 to 7"))?;
+    if number > 7 {
+        return Err(wrong(op, argument, "a priority from 0 to 7"));
+    }
+    Ok(Value::from(number))
+}
+
+fn since(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| wrong(op, argument, "a time"))?;
+    if !readable(text, 128) || text.is_empty() {
+        return Err(bad_request(format!("`{text}` is not a time.")));
+    }
+    Ok(Value::String(text.into()))
+}
+
+fn cursor(op: &Op, argument: &Argument, value: &Value) -> Result<Value, Failure> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| wrong(op, argument, "a cursor"))?;
+    if !readable(text, 512) || text.starts_with('-') || text.contains(char::is_whitespace) {
+        return Err(bad_request(format!("`{text}` is not a cursor.")));
+    }
+    Ok(Value::String(text.into()))
+}
+
+/// A unit as `systemctl` writes it. It is always given after `--`, and a unit
+/// is never a word systemd reads as an option.
+fn unit_name(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 256
+        && !text.starts_with('-')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"@._:-+\\".contains(&byte))
+}
+
+fn simple_name(text: &str, most: usize) -> bool {
+    !text.is_empty()
+        && text.len() <= most
+        && !text.starts_with('-')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
+/// A port with its protocol: `8443/tcp`.
+fn port(text: &str) -> bool {
+    let Some((number, protocol)) = text.split_once('/') else {
+        return false;
+    };
+    // Digits only: `parse` takes a sign as well.
+    number.bytes().all(|byte| byte.is_ascii_digit())
+        && number.parse::<u16>().is_ok_and(|number| number != 0)
+        && matches!(protocol, "tcp" | "udp" | "sctp" | "dccp")
+}
+
+/// recweb's own answers of PLAN.md 3.2.
+#[derive(Debug)]
+enum Own {
+    /// `ab`: two roots or one, from `Programs::ab`.
+    About {
+        ab: bool,
+    },
+    Who,
+    Services,
+    Logs(LogQuery),
+    Disks,
+    Network,
+    Release {
+        state: PathBuf,
+        release: PathBuf,
+    },
+}
+
+/// One of them, and the port this page is served on, for `carries_page`.
+#[derive(Debug)]
+struct Composed {
+    own: Own,
+    port_used: Option<u16>,
+}
+
+impl ops::Own for Composed {
+    fn compose(&self, read: &Ctx) -> Result<Value, Failure> {
+        compose(&self.own, read, self.port_used)
+    }
+}
+
+fn build(call: &Call, context: &Context) -> Result<Prepared, Failure> {
+    if call.text("before").is_some() && call.text("after").is_some() {
+        return Err(bad_request(
+            "`logs.read` reads older lines before a cursor, or newer ones after it, not both.",
+        ));
+    }
+    let programs = &Programs::read(context);
     let port_used = call.number("port_used");
-    let own = |own: Own| Prepared::Read(Read::own(own, port_used));
+    let own = |own: Own| Prepared::Read(Read::own(Composed { own, port_used }));
     let task = match call.name() {
         // recupdate prints `schema` 1 (recupdate/src/check.rs).
         "release.check" => read(
@@ -63,11 +366,7 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
         "network.read" => own(Own::Network),
         "network.port" => firewall_change(call, Port::Port),
         "network.service" => firewall_change(call, Port::Service),
-        other => {
-            return Err(super::bad_request(format!(
-                "`{other}` has no system command."
-            )))
-        }
+        other => return Err(bad_request(format!("`{other}` has no system command."))),
     };
     Ok(task)
 }
@@ -81,7 +380,7 @@ enum Port {
 /// A firewall change, both at once and permanently: the permanent one is what
 /// the next start has too.
 fn firewall_change(call: &Call, what: Port) -> Prepared {
-    let open = call.open().unwrap_or(true);
+    let open = call.given("open").unwrap_or(true);
     let zone = call.text("zone").unwrap_or_default();
     let at_zone = format!("--zone={zone}");
     let change = match what {
@@ -138,6 +437,8 @@ fn run(
         command,
         events,
         stoppable,
+        by: call.by(),
+        shell: None,
     })
 }
 
@@ -267,14 +568,14 @@ fn literal(text: &str) -> String {
 
 // ------------------------------------------------------------- the answers
 
-pub(crate) fn compose(own: &Own, read: &Ctx) -> Result<Value, Failure> {
+fn compose(own: &Own, read: &Ctx, port_used: Option<u16>) -> Result<Value, Failure> {
     match own {
         Own::About { ab } => about(read, *ab),
         Own::Who => who(read),
-        Own::Services => services(read),
+        Own::Services => services(read, port_used),
         Own::Logs(query) => logs(read, query),
         Own::Disks => disks(read),
-        Own::Network => network(read),
+        Own::Network => network(read, port_used),
         Own::Release { state, release } => known_release(state, release),
     }
 }
@@ -446,7 +747,7 @@ const USER_PROCESS: i16 = 7;
 fn who(_read: &Ctx) -> Result<Value, Failure> {
     let mut bytes = None;
     for path in ["/run/utmp", "/var/run/utmp"] {
-        match super::read_regular(Path::new(path)) {
+        match ops::read_regular(Path::new(path)) {
             Ok(found) => {
                 bytes = Some(found);
                 break;
@@ -527,7 +828,7 @@ fn template_of(unit: &str) -> Option<String> {
     Some(format!("{name}@.{kind}"))
 }
 
-fn services(read: &Ctx) -> Result<Value, Failure> {
+fn services(read: &Ctx, port_used: Option<u16>) -> Result<Value, Failure> {
     let systemctl = tool("systemctl");
     let units = match read.run(&[
         systemctl.as_str(),
@@ -580,7 +881,7 @@ fn services(read: &Ctx) -> Result<Value, Failure> {
             .cloned()
             .unwrap_or_else(|| "unknown".to_string())
     };
-    let listener = read.port_used().and_then(|port| listener_unit(read, port));
+    let listener = port_used.and_then(|port| listener_unit(read, port));
     let carries = |unit: &str| carries_by_name(unit) || listener.as_deref() == Some(unit);
 
     let mut services: BTreeMap<String, Service> = BTreeMap::new();
@@ -757,10 +1058,10 @@ fn logs(read: &Ctx, query: &LogQuery) -> Result<Value, Failure> {
         // not one, a cursor that is not there, a timeout) is journalctl's.
         if out.stderr.contains("No journal files were found") {
             return unavailable(
-                super::tail(&out.stderr).unwrap_or_else(|| "There is no journal.".to_string()),
+                ops::tail(&out.stderr).unwrap_or_else(|| "There is no journal.".to_string()),
             );
         }
-        return Err(super::what_it_said(&out));
+        return Err(ops::what_it_said(&out));
     }
     if out.stdout.trim().is_empty() && out.stderr.contains("No journal files were found") {
         return unavailable("There is no journal on this system.".to_string());
@@ -961,7 +1262,7 @@ fn from_lsblk(disks: &Value) -> Vec<Mount> {
 
 // ---------------------------------------------------------------- network.read
 
-fn network(read: &Ctx) -> Result<Value, Failure> {
+fn network(read: &Ctx, port_used: Option<u16>) -> Result<Value, Failure> {
     let ip = tool("ip");
     let mut links = Vec::new();
     let mut why = None;
@@ -1025,7 +1326,7 @@ fn network(read: &Ctx) -> Result<Value, Failure> {
         .as_ref()
         .and_then(|route| route.get("dev").and_then(Value::as_str))
         .map(str::to_string);
-    let firewall = firewall(read, out_by.as_deref());
+    let firewall = firewall(read, out_by.as_deref(), port_used);
     value(NetworkRead {
         links,
         gateway,
@@ -1066,7 +1367,7 @@ fn active_zones(text: &str) -> Vec<ActiveZone> {
     zones
 }
 
-fn firewall(read: &Ctx, out_by: Option<&str>) -> Firewall {
+fn firewall(read: &Ctx, out_by: Option<&str>, port_used: Option<u16>) -> Firewall {
     let firewall_cmd = tool("firewall-cmd");
     let unavailable = |why: String, zone: Option<String>| Firewall {
         available: false,
@@ -1135,7 +1436,7 @@ fn firewall(read: &Ctx, out_by: Option<&str>) -> Firewall {
                         .unwrap_or_default()
                 })
                 .clone();
-            let carries_page = carries(&ports_of, &name, read.port_used());
+            let carries_page = carries(&ports_of, &name, port_used);
             open.push(Open {
                 kind: OpenKind::Service,
                 name,
@@ -1144,7 +1445,7 @@ fn firewall(read: &Ctx, out_by: Option<&str>) -> Firewall {
             });
         }
         for port in ports {
-            let carries_page = carries(std::slice::from_ref(&port), &port, read.port_used());
+            let carries_page = carries(std::slice::from_ref(&port), &port, port_used);
             open.push(Open {
                 kind: OpenKind::Port,
                 name: port.clone(),
@@ -1228,7 +1529,7 @@ fn known_release(state: &Path, release_file: &Path) -> Result<Value, Failure> {
 
 /// A release file's JSON object; `None` when the file is not there.
 fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, Failure> {
-    let bytes = match super::read_regular(path) {
+    let bytes = match ops::read_regular(path) {
         Ok(bytes) => bytes,
         Err(problem) => {
             if matches!(path.try_exists(), Ok(false)) {
@@ -1246,7 +1547,7 @@ fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, Failure> {
             path.display()
         ))
     })?;
-    super::check_schema(&value, Schema::Plain(1), "says")
+    ops::check_schema(&value, Schema::Plain(1), "says")
         .map_err(|problem| failed(format!("The file {} {problem}", path.display())))?;
     match value {
         Value::Object(map) => Ok(Some(map)),

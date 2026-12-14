@@ -12,7 +12,6 @@ import { el } from "../kit/dom.js";
 import { button, copyForAgent, head, panel, problem, say, stack } from "../kit/panel.js";
 import { before } from "../kit/before.js";
 import {
-  adminLine,
   askRestart,
   releaseCard,
   releaseState,
@@ -21,6 +20,7 @@ import {
   whatRunSaid,
   whenText,
 } from "../kit/release.js";
+import { adminLine } from "../kit/shell.js";
 import { flash, go, readAgain, setStatus } from "../kit/frame.js";
 import { bytes, quiet, refusalText } from "../kit/words.js";
 

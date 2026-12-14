@@ -134,8 +134,8 @@ into its own session and writes:
 | `end.json` | the exit code or signal and the command's answer |
 | `control` | a socket for Stop |
 
-Root's runs are in `/var/lib/recweb-runs/`, a person's in
-`~/.local/state/recweb/runs/`. The newest 50 are kept. A run with no
+Root's runs are in `/var/lib/recmcp-runs/`, a person's in
+`~/.local/state/recmcp/runs/`. The newest 50 are kept. A run with no
 `end.json` and no lock was cut off; the page says so rather than guessing how
 it ended. Stopping closes the command's standard input (and sends it `TERM`
 for a person's own run), so the command stops at its next safe point. The
@@ -154,9 +154,9 @@ there as in any terminal. Leaving the page ends the shell.
 | --- | --- |
 | `src/server/` | HTTP, TLS, assets, signing in, the API and the terminals' sockets |
 | `src/session.rs`, `src/admin.rs` | the person's helper and root's helper |
-| `src/ops.rs`, `src/ops/` | the operation table: arguments, command and answer |
-| `src/run.rs`, `src/wire.rs` | a run and the JSON lines between the processes |
-| `web/` | the page: plain ES modules, no framework and no build step |
+| `src/ops.rs`, `src/ops/` | the operations only a server has; Recipe's, and what a row is, are in `../recmcp/src/ops.rs` |
+| `src/wire.rs` | the JSON lines between the processes; a run is `../recmcp/src/run.rs` |
+| `web/` | the page: plain ES modules, no framework and no build step; the kit and Recipe's pages are in `../recmcp/web/` |
 | `web/vendor/`, `web/fonts/` | xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |
 | `data/` | the systemd socket and service, the sysusers entry and the firewall service |
 

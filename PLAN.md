@@ -285,7 +285,7 @@ that holds a file called like a program, Recipe would take that file.
 
 | | Root's runs | A person's runs |
 | --- | --- | --- |
-| Folder | `/var/lib/recweb-runs/<id>/`, owned by root, 0755, files 0644, `control` 0600 | `~/.local/state/recweb/runs/<id>/`, the person only |
+| Folder | `/var/lib/recmcp-runs/<id>/`, owned by root, 0755, files 0644, `control` 0600 | `~/.local/state/recmcp/runs/<id>/`, the person only |
 
 | File | Holds |
 | --- | --- |

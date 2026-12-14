@@ -1,7 +1,9 @@
 //! Every file of the page, compiled into the binary. The paths are what the
-//! browser asks for, from `/`.
+//! browser asks for, from `/`. The kit and Recipe's pages are recmcp's, at the
+//! same addresses as if they were here.
 
 /// One served file.
+#[derive(Clone, Copy)]
 pub struct Asset {
     pub path: &'static str,
     pub content_type: &'static str,
@@ -31,75 +33,23 @@ macro_rules! asset {
 
 pub static ASSETS: &[Asset] = &[
     asset!("/index.html", HTML, include_bytes!("../../web/index.html")),
-    asset!("/style.css", CSS, include_bytes!("../../web/style.css")),
     asset!("/app.js", JS, include_bytes!("../../web/app.js")),
+    asset!("/server.css", CSS, include_bytes!("../../web/server.css")),
     asset!("/api.js", JS, include_bytes!("../../web/api.js")),
-    asset!("/kit/dom.js", JS, include_bytes!("../../web/kit/dom.js")),
     asset!(
         "/kit/frame.js",
         JS,
         include_bytes!("../../web/kit/frame.js")
     ),
     asset!(
-        "/kit/panel.js",
+        "/kit/shell.js",
         JS,
-        include_bytes!("../../web/kit/panel.js")
+        include_bytes!("../../web/kit/shell.js")
     ),
-    asset!(
-        "/kit/table.js",
-        JS,
-        include_bytes!("../../web/kit/table.js")
-    ),
-    asset!(
-        "/kit/steps.js",
-        JS,
-        include_bytes!("../../web/kit/steps.js")
-    ),
-    asset!(
-        "/kit/before.js",
-        JS,
-        include_bytes!("../../web/kit/before.js")
-    ),
-    asset!("/kit/run.js", JS, include_bytes!("../../web/kit/run.js")),
     asset!(
         "/kit/release.js",
         JS,
         include_bytes!("../../web/kit/release.js")
-    ),
-    asset!(
-        "/kit/words.js",
-        JS,
-        include_bytes!("../../web/kit/words.js")
-    ),
-    asset!(
-        "/pages/browse.js",
-        JS,
-        include_bytes!("../../web/pages/browse.js")
-    ),
-    asset!(
-        "/pages/installed.js",
-        JS,
-        include_bytes!("../../web/pages/installed.js")
-    ),
-    asset!(
-        "/pages/program.js",
-        JS,
-        include_bytes!("../../web/pages/program.js")
-    ),
-    asset!(
-        "/pages/sources.js",
-        JS,
-        include_bytes!("../../web/pages/sources.js")
-    ),
-    asset!(
-        "/pages/storage.js",
-        JS,
-        include_bytes!("../../web/pages/storage.js")
-    ),
-    asset!(
-        "/pages/run.js",
-        JS,
-        include_bytes!("../../web/pages/run.js")
     ),
     asset!(
         "/pages/roots.js",
@@ -184,6 +134,17 @@ pub static ASSETS: &[Asset] = &[
 ];
 
 /// The file a browser asked for, by the path it asked for.
-pub fn find(path: &str) -> Option<&'static Asset> {
-    ASSETS.iter().find(|asset| asset.path == path)
+pub fn find(path: &str) -> Option<Asset> {
+    ASSETS
+        .iter()
+        .find(|asset| asset.path == path)
+        .copied()
+        .or_else(|| {
+            let (path, bytes) = recmcp::web::SHARED.iter().find(|file| file.0 == path)?;
+            Some(Asset {
+                path,
+                content_type: if path.ends_with(".css") { CSS } else { JS },
+                bytes,
+            })
+        })
 }

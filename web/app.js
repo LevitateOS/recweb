@@ -8,7 +8,8 @@
 
 import { add, el, modal } from "./kit/dom.js";
 import { button, problem } from "./kit/panel.js";
-import { marksOf, readPlaces } from "./kit/words.js";
+import { placesOf, readPlaces } from "./kit/shell.js";
+import { marksOf } from "./kit/words.js";
 import * as api from "./api.js";
 
 const LOOK_KEY = "recweb.look";
@@ -25,7 +26,8 @@ const PAGES = {
   "/program": () => import("./pages/program.js"),
   "/sources": () => import("./pages/sources.js"),
   "/storage": () => import("./pages/storage.js"),
-  "/run": () => import("./pages/run.js"),
+  // The release kit draws the runs of a release, once it is loaded.
+  "/run": () => import("./kit/release.js").then(() => import("./pages/run.js")),
   "/roots": () => import("./pages/roots.js"),
   "/updater": () => import("./pages/updater.js"),
   "/overview": () => import("./pages/overview.js"),
@@ -685,7 +687,8 @@ async function refreshBadge() {
   if (!state.signedIn) return;
   const user = state.hello && state.hello.user;
   try {
-    const marks = marksOf(await readPlaces({ auto: true }));
+    const read = await readPlaces({ auto: true });
+    const marks = marksOf(read, placesOf(read.everyone));
     if (user === (state.hello && state.hello.user) && state.signedIn) {
       setBadge("/installed", marks.me.length + (marks.everyone ? marks.everyone.length : 0));
     }
@@ -1189,7 +1192,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-window.addEventListener("recweb:run-end", () => {
+window.addEventListener("run-end", () => {
   pollRuns();
   refreshBadge();
 });

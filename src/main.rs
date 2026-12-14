@@ -2,33 +2,13 @@
 
 mod admin;
 mod ops;
-mod run;
 mod server;
 mod session;
 mod wire;
 
 use clap::{Parser, Subcommand};
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
-/// Where this program is, as it was when it started: after an update the
-/// kernel names the replaced file, which nothing can start any more.
-static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
-
-/// The program to start for a helper or a run.
-pub fn program() -> &'static Path {
-    PROGRAM.get().expect("main sets it first")
-}
-
-fn find_program() -> anyhow::Result<PathBuf> {
-    let path = std::env::current_exe()
-        .map_err(|error| anyhow::anyhow!("could not find this program: {error}"))?;
-    Ok(path
-        .to_str()
-        .and_then(|text| text.strip_suffix(" (deleted)"))
-        .map(PathBuf::from)
-        .unwrap_or(path))
-}
+/// This program, for a helper or a run; and a run, which is recmcp's.
+use recmcp::{program, run};
 
 /// Close this process to every other program of the same account: none may
 /// open its pipes through `/proc`, trace it or dump its memory. The person's
@@ -85,20 +65,68 @@ enum Command {
 
     /// One change: reads its task on standard input, makes its folder and detaches.
     Run,
+
+    /// For an agent in a chat: speaks MCP on standard input and output, as this
+    /// person and never as root.
+    Mcp {
+        /// Refuse every change the person cannot be asked about, instead of
+        /// trusting the host's own question.
+        #[arg(long)]
+        strict: bool,
+
+        /// Pass this variable of the environment on to everything that runs.
+        #[arg(long, value_name = "NAME")]
+        pass_env: Vec<String>,
+
+        /// Read other programs and facts from RECWEB_* variables.
+        #[arg(long)]
+        dev: bool,
+    },
+}
+
+/// Whose run it is, as the helper that starts it says (`session.rs`).
+fn whose() -> run::Whose {
+    run::Whose {
+        root: std::env::var("RECWEB_RUN_ROOT").as_deref() == Ok("1"),
+        user: std::env::var("RECWEB_RUN_USER").ok(),
+        root_runs: std::env::var_os("RECWEB_RUNS").map(Into::into),
+    }
+}
+
+/// Where the person gives administrator access themselves: this page in a
+/// browser, under the port of `bind`.
+fn page_address(bind: &str) -> String {
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = match host.trim() {
+        "" => "localhost",
+        host => host,
+    };
+    let port = bind.rsplit(':').next().unwrap_or("9090");
+    format!("https://{host}:{port}")
 }
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let _ = PROGRAM.set(find_program()?);
+    // First, for every process of this program: the server, the helpers, a run
+    // and the one an agent talks to.
+    keep_to_itself()?;
+    recmcp::remember_program()?;
     match cli.command {
-        Some(Command::Session { root, dev }) => {
-            keep_to_itself()?;
-            session::enter(root, dev)
-        }
-        Some(Command::Run) => run::main(),
-        None => {
-            keep_to_itself()?;
-            server::serve(cli.bind, cli.idle_exit_secs, cli.dev)
-        }
+        Some(Command::Session { root, dev }) => session::enter(root, dev),
+        Some(Command::Run) => run::main(whose()),
+        Some(Command::Mcp {
+            strict,
+            pass_env,
+            dev,
+        }) => recmcp::mcp::serve(
+            ops::SURFACE,
+            recmcp::mcp::Options {
+                strict,
+                pass_env,
+                dev,
+                admin_at: Some(page_address(&cli.bind)),
+            },
+        ),
+        None => server::serve(cli.bind, cli.idle_exit_secs, cli.dev),
     }
 }

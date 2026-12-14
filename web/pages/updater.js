@@ -7,7 +7,6 @@ import { el } from "../kit/dom.js";
 import { button, head, panel, problem, say, stack } from "../kit/panel.js";
 import { before } from "../kit/before.js";
 import {
-  adminLine,
   askRestart,
   installedWords,
   releaseCard,
@@ -16,6 +15,7 @@ import {
   unfinishedWords,
   whatRunSaid,
 } from "../kit/release.js";
+import { adminLine } from "../kit/shell.js";
 import { go, readAgain } from "../kit/frame.js";
 import { bytes, quiet } from "../kit/words.js";
 

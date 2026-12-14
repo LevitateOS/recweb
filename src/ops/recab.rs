@@ -1,11 +1,92 @@
-//! The recab operations of PLAN.md 3.2: the command each one runs, in the
-//! order `gui/recab/src/client.cpp` gives the arguments.
+//! The recab operations of PLAN.md 3.2: their rows, and the command each one
+//! runs, in the order `gui/recab/src/client.cpp` gives the arguments.
 
-use super::{Call, Prepared, Programs, Read, Schema, Single, READ_LIMIT};
+use super::Programs;
 use crate::wire::{EventSink, Failure, RunTask};
+use recmcp::ops::{
+    bad_request, Answer, Argument, Call, Context, Kind, Op, Prepared, Read, Schema, Single, Who,
+    READ_LIMIT,
+};
 use std::path::Path;
 
-pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failure> {
+pub static OPS: &[Op] = &[
+    Op {
+        name: "recab.status",
+        arguments: &[],
+        who: Who::Best,
+        answer: Answer::Json,
+        changes: false,
+        build,
+    },
+    Op {
+        name: "recab.copy",
+        arguments: &[Argument::new("discard", Kind::Flag).optional()],
+        who: Who::Root,
+        answer: Answer::Run {
+            events: EventSink::Stderr,
+            stoppable: true,
+        },
+        changes: true,
+        build,
+    },
+    Op {
+        name: "recab.update",
+        arguments: &[
+            Argument::new("reinstall", Kind::Flag).optional(),
+            Argument::new("discard", Kind::Flag).optional(),
+        ],
+        who: Who::Root,
+        answer: Answer::Run {
+            events: EventSink::Stdout,
+            stoppable: true,
+        },
+        changes: true,
+        build,
+    },
+    Op {
+        name: "recab.boot-other",
+        arguments: &[
+            Argument::new("cancel", Kind::Flag).optional(),
+            Argument::new("unchecked", Kind::Flag).optional(),
+        ],
+        who: Who::Root,
+        answer: Answer::Json,
+        changes: true,
+        build,
+    },
+    Op {
+        name: "recab.keep",
+        arguments: &[],
+        who: Who::Root,
+        answer: Answer::Json,
+        changes: true,
+        build,
+    },
+    Op {
+        name: "recab.settings-reset",
+        arguments: &[Argument::new("path", Kind::Path)],
+        who: Who::Root,
+        answer: Answer::JsonOrText,
+        changes: true,
+        build,
+    },
+    Op {
+        name: "recab.settings-restore",
+        arguments: &[Argument::new("name", Kind::Name)],
+        who: Who::Root,
+        answer: Answer::JsonOrText,
+        changes: true,
+        build,
+    },
+];
+
+fn build(call: &Call, context: &Context) -> Result<Prepared, Failure> {
+    if call.flag("cancel") && call.flag("unchecked") {
+        return Err(bad_request(
+            "`recab.boot-other` takes `cancel` or `unchecked`, not both.",
+        ));
+    }
+    let programs = &Programs::read(context);
     let prepared = match call.name() {
         // recab's status is its own form: schema 12 (gui/recab/src/status.cpp).
         "recab.status" => read(
@@ -87,11 +168,7 @@ pub(crate) fn build(call: &Call, programs: &Programs) -> Result<Prepared, Failur
                 Single::JsonOrText,
             )
         }
-        other => {
-            return Err(super::bad_request(format!(
-                "`{other}` has no recab command."
-            )))
-        }
+        other => return Err(bad_request(format!("`{other}` has no recab command."))),
     };
     Ok(prepared)
 }
@@ -123,5 +200,7 @@ fn run(
         command,
         events,
         stoppable,
+        by: call.by(),
+        shell: None,
     })
 }

@@ -1,0 +1,17 @@
+/* What only a server's pages need, after /style.css: its letters, the two roots,
+   services, disks and the terminal. */
+.r.sv{grid-template-columns:minmax(0,1fr) 170px 130px 104px}
+.r.disk{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 190px}
+/* The two roots. */
+.root h2{font-size:21px;font-weight:600;line-height:1.2}
+@container (max-width:760px){.r.sv{grid-template-columns:minmax(0,1fr) auto}.r.disk{grid-template-columns:minmax(0,1fr)}}
+@font-face{font-family:"Noto Sans";src:url("/fonts/noto-sans.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Noto Sans Mono";src:url("/fonts/noto-sans-mono.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+
+/* The person's own shell. The page sets its size; these are the frame of it. */
+.rw .termbox{height:min(70vh,560px);min-height:320px;padding:6px;border:1px solid var(--hair);border-radius:4px;background:var(--sunken);overflow:hidden}
+
+/* A service's row holds Restart, Stop and Enable or Disable side by side: the
+   design's 104px cell is for its one button. */
+.rw .r.sv{grid-template-columns:minmax(0,1fr) 170px 130px 264px}
+@container (max-width:760px){.rw .r.sv{grid-template-columns:minmax(0,1fr) auto}}

@@ -69,25 +69,6 @@ pub fn one_password(password: &str) -> bool {
     password.len() <= PASSWORD_BYTES && !password.contains(['\n', '\r', '\0'])
 }
 
-/// A command as one line, for showing.
-pub fn shown(command: &[String]) -> String {
-    command
-        .iter()
-        .map(|argument| {
-            if argument.is_empty()
-                || argument
-                    .chars()
-                    .any(|c| c.is_whitespace() || "'\"\\$`".contains(c))
-            {
-                format!("'{}'", argument.replace('\'', "'\\''"))
-            } else {
-                argument.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn failure(kind: FailureKind, text: impl Into<String>) -> Failure {
     Failure::new(kind, text)
 }
@@ -214,7 +195,7 @@ pub fn state_home() -> PathBuf {
 
 /// Where a person's own runs live.
 pub fn person_runs_dir() -> PathBuf {
-    state_home().join("recweb/runs")
+    recmcp::run::person_runs_dir()
 }
 
 /// Where root's runs live. In development, `$RECWEB_RUNS`, so that a run as a
@@ -228,7 +209,7 @@ pub fn root_runs_dir(dev: bool) -> PathBuf {
         }
         return state_home().join("recweb/root-runs");
     }
-    PathBuf::from("/var/lib/recweb-runs")
+    PathBuf::from(recmcp::run::ROOT_RUNS)
 }
 
 /// The folders a helper reads runs from, with whether root owns them.
