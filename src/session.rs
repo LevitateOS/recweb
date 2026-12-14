@@ -1007,6 +1007,9 @@ fn forward(ctx: &Arc<Ctx>, name: &str, args: Value) -> Result<Value, Failure> {
 fn execute(ctx: &Arc<Ctx>, name: &str, args: Value) -> Result<Value, Failure> {
     match ops::prepare(name, args, ctx.dev)? {
         ops::Prepared::Run(task) => Ok(json!(start_run(ctx, &task)?)),
+        // A change that is not a run is carried out here, after the question
+        // page; a read stays a read.
+        ops::Prepared::Read(read) if read.changes() => read.carry_out_unasked(),
         ops::Prepared::Read(read) => read.read(),
     }
 }

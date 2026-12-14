@@ -10,7 +10,7 @@
 import { ask, hello } from "../api.js";
 import { el } from "./dom.js";
 import { copyForAgent, panel, say } from "./panel.js";
-import { isInternal, quiet, soft } from "./words.js";
+import { isInternal, quiet, soft, unavailableLine } from "./words.js";
 
 // What the person is told about the password, as it is now. Asked when the
 // question is built, because administrator access can be turned on or off
@@ -264,3 +264,44 @@ export function ownResult({ code, op, lines, reason }) {
     ),
   );
 }
+
+// ---- where the two programs' pages differ --------------------------------------
+
+// The sentences and switches the shared pages read. recmcp's file has the same
+// keys.
+export const says = {
+  hostAsks: false,
+  browseTitle: "All software",
+  onlyRunnable: false,
+  loneSource: true,
+  header: "Each one is installed from a recipe you can read.",
+  use: "What the recipe allows while it runs. The sandbox refuses anything else.",
+  compactUse: false,
+  unavailable: "Not available on this system.",
+  linkNote: "",
+  installNote: "Install starts at once",
+  storageTitle: (size) => `Recipe holds ${size} on this computer`,
+  storageHead: "One line for each kind of what it keeps, with a way to remove it.",
+  installedSummary: null,
+  installedGroup: null,
+  baseNote: () => "",
+  nothingInstalled: "Everything installed here comes from a recipe. Browse shows what there is to install.",
+  runWhere: "",
+  sourcesHead:
+    "Where recipes come from: repositories whose list is fetched, and folders on this computer. Nothing is installed from a source until you ask.",
+  folderLabel: "A folder on this computer",
+  folderPlaceholder: "/home/you/my-recipes",
+  folderNote: "The folder must be one this computer can read. Recipe reads its .rhai files, one recipe for each.",
+  folderOwn: "A folder on this computer, read as it is",
+  ownRecipes: true,
+};
+
+// Whether this system can run a recipe, and the line that says why not.
+export const runsHere = (recipe) => recipe.runs_here !== false;
+export const unrunnable = (recipe) => (recipe.runs_here === false ? unavailableLine(recipe) : "");
+
+// A link is an ordinary link here, and nothing is told to an agent.
+export const openAddress = null;
+export const toAgent = null;
+export const runAbout = () => "";
+export const afterRun = () => {};
