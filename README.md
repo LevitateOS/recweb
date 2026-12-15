@@ -154,7 +154,7 @@ there as in any terminal. Leaving the page ends the shell.
 | --- | --- |
 | `src/server/` | HTTP, TLS, assets, signing in, the API and the terminals' sockets |
 | `src/session.rs`, `src/admin.rs` | the person's helper and root's helper |
-| `src/ops.rs`, `src/ops/` | the operations only a server has; Recipe's, and what a row is, are in `../recmcp/src/ops.rs` |
+| `src/ops.rs` | the list of operations a server offers; the rows themselves are in `../recmcp/src/ops.rs` and `../recmcp/src/ops/` (Recipe's, and with the feature `system` recab's, releases, services, logs, disks and the network) |
 | `src/wire.rs` | the JSON lines between the processes; a run is `../recmcp/src/run.rs` |
 | `web/` | the page: plain ES modules, no framework and no build step; the kit and Recipe's pages are in `../recmcp/web/` |
 | `web/vendor/`, `web/fonts/` | xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |

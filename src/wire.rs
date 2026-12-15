@@ -2,9 +2,7 @@
 //! Both ends use these types: the web server, the person's helper and root's
 //! helper. What the lines carry of a failure and of a run is recmcp's.
 
-pub use recmcp::wire::{
-    EventSink, Failure, FailureKind, ListedRun, NewRun, OutputLine, RunEnd, RunTask,
-};
+pub use recmcp::wire::{Failure, FailureKind, ListedRun, NewRun, OutputLine, RunEnd, RunTask};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

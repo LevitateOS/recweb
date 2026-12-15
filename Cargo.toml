@@ -18,7 +18,7 @@ clap = { workspace = true }
 libc = { workspace = true }
 portable-pty = { workspace = true }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-recmcp = { path = "../recmcp" }
+recmcp = { path = "../recmcp", features = ["system"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

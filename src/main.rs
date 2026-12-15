@@ -65,23 +65,6 @@ enum Command {
 
     /// One change: reads its task on standard input, makes its folder and detaches.
     Run,
-
-    /// For an agent in a chat: speaks MCP on standard input and output, as this
-    /// person and never as root.
-    Mcp {
-        /// Refuse every change the person cannot be asked about, instead of
-        /// trusting the host's own question.
-        #[arg(long)]
-        strict: bool,
-
-        /// Pass this variable of the environment on to everything that runs.
-        #[arg(long, value_name = "NAME")]
-        pass_env: Vec<String>,
-
-        /// Read other programs and facts from RECWEB_* variables.
-        #[arg(long)]
-        dev: bool,
-    },
 }
 
 /// Whose run it is, as the helper that starts it says (`session.rs`).
@@ -93,40 +76,14 @@ fn whose() -> run::Whose {
     }
 }
 
-/// Where the person gives administrator access themselves: this page in a
-/// browser, under the port of `bind`.
-fn page_address(bind: &str) -> String {
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let host = match host.trim() {
-        "" => "localhost",
-        host => host,
-    };
-    let port = bind.rsplit(':').next().unwrap_or("9090");
-    format!("https://{host}:{port}")
-}
-
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    // First, for every process of this program: the server, the helpers, a run
-    // and the one an agent talks to.
+    // First, for every process of this program: the server, the helpers and a run.
     keep_to_itself()?;
     recmcp::remember_program()?;
     match cli.command {
         Some(Command::Session { root, dev }) => session::enter(root, dev),
         Some(Command::Run) => run::main(whose()),
-        Some(Command::Mcp {
-            strict,
-            pass_env,
-            dev,
-        }) => recmcp::mcp::serve(
-            ops::SURFACE,
-            recmcp::mcp::Options {
-                strict,
-                pass_env,
-                dev,
-                admin_at: Some(page_address(&cli.bind)),
-            },
-        ),
         None => server::serve(cli.bind, cli.idle_exit_secs, cli.dev),
     }
 }
