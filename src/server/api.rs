@@ -19,11 +19,13 @@ const COOKIE: &str = "recweb_session";
 /// How long the browser may keep the cookie; the server keeps the session 12 hours.
 const COOKIE_AGE: u64 = 12 * 60 * 60;
 
-pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::Result<()> {
+/// Handle one HTTP request. Returns `Ok(true)` when the connection may be
+/// reused for another HTTP/1.1 keep-alive request, `Ok(false)` when it must close.
+pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::Result<bool> {
     let no_store = req.path.starts_with("/api/");
 
     if !app.secure && !host_answers(req) {
-        return fail(
+        fail(
             conn,
             403,
             Failure::new(
@@ -31,7 +33,8 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
                 "This page answers only as localhost, 127.0.0.1 or [::1].",
             ),
             no_store,
-        );
+        )?;
+        return Ok(false);
     }
 
     // Before anything else is looked at: a GET that changes something would
@@ -42,11 +45,12 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
             format!("This is asked for with {method}."),
         );
         let reply = http::Reply::failure(405, &failure).header("Allow", method);
-        return http::write_reply(conn, &reply, no_store);
+        http::write_reply(conn, &reply, no_store)?;
+        return Ok(false);
     }
 
     if (req.method == "POST" || req.is_websocket()) && !same_origin(req, app.secure) {
-        return fail(
+        fail(
             conn,
             403,
             Failure::new(
@@ -54,7 +58,8 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
                 "That request did not come from this page.",
             ),
             no_store,
-        );
+        )?;
+        return Ok(false);
     }
 
     // The session cookie, or in development the address recweb printed.
@@ -88,7 +93,8 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
         } else {
             (401, Failure::new(FailureKind::NotAllowed, "Sign in first."))
         };
-        return fail(conn, status, failure, no_store);
+        fail(conn, status, failure, no_store)?;
+        return Ok(false);
     }
 
     if let Some(session) = &session {
@@ -99,34 +105,49 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
     // A WebSocket is not answered through `Reply`.
     if req.path == "/api/terminal" {
         let Some(session) = session else {
-            return fail(conn, 401, signed_out(), no_store);
+            fail(conn, 401, signed_out(), no_store)?;
+            return Ok(false);
         };
         if !req.is_websocket() {
-            return fail(
+            fail(
                 conn,
                 400,
                 Failure::new(FailureKind::BadRequest, "The terminal is a WebSocket."),
                 no_store,
-            );
+            )?;
+            return Ok(false);
         }
-        return sockets::terminal(req, conn, &session);
+        sockets::terminal(req, conn, &session)?;
+        return Ok(false);
     }
 
     // Following a run writes its lines as they come, so it does not go
     // through a `Reply` either.
     if let Some((id, "follow")) = run_path(path) {
         let Some(session) = session else {
-            return fail(conn, 401, signed_out(), no_store);
+            fail(conn, 401, signed_out(), no_store)?;
+            return Ok(false);
         };
         let from = req
             .query_arg("from")
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(0);
-        return stream_follow(conn, &session, &id, from);
+        stream_follow(conn, &session, &id, from)?;
+        return Ok(false);
     }
 
     let mut reply = match (asset, path) {
-        (Some(asset), _) => http::Reply::new(200, asset.content_type, asset.bytes),
+        (Some(asset), _) => {
+            let tag = assets::etag(asset.bytes);
+            if req
+                .header("if-none-match")
+                .is_some_and(|v| v.split(',').any(|t| t.trim() == tag))
+            {
+                http::Reply::new(304, asset.content_type, Vec::new()).header("ETag", tag)
+            } else {
+                http::Reply::new(200, asset.content_type, asset.bytes).header("ETag", tag)
+            }
+        }
         (None, "/api/hello") => http::Reply::json(200, &hello(app, session.as_ref())),
         (None, "/api/sign-in") => sign_in(app, req, conn.peer(), session.as_ref()),
         (None, _) => api(app, req, session.as_ref()),
@@ -136,7 +157,9 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
             reply = reply.header("Set-Cookie", cookie(app, &session.token));
         }
     }
-    http::write_reply(conn, &reply, no_store)
+    let keep_alive = req.keep_alive;
+    http::write_reply_keep_alive(conn, &reply, no_store, keep_alive)?;
+    Ok(keep_alive)
 }
 
 fn signed_out() -> Failure {

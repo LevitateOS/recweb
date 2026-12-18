@@ -148,3 +148,13 @@ pub fn find(path: &str) -> Option<Asset> {
             })
         })
 }
+
+/// Content-based ETag for an embedded asset (FNV-1a 64-bit, quoted).
+pub fn etag(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("\"{h:016x}\"")
+}

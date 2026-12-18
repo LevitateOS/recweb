@@ -428,6 +428,14 @@ impl Transport {
         }
     }
 
+    /// Reset the per-request deadline before reading the next keep-alive request.
+    pub fn expect_keep_alive(&mut self) {
+        let now = Instant::now();
+        let socket = self.socket();
+        socket.opened = now;
+        socket.until = Some(now + HEADER_TIME);
+    }
+
     /// The headers are in; the body gets the rest of the request's time.
     pub fn expect_body(&mut self) {
         let socket = self.socket();
@@ -604,17 +612,40 @@ fn host_of(request: &http::Request, local: Option<SocketAddr>) -> String {
     }
 }
 
+/// Maximum requests served sequentially on one HTTP/1.1 keep-alive connection.
+const MAX_KEEPALIVE_REQUESTS: usize = 128;
+
 fn serve_one(app: &Arc<App>, conn: &mut Transport) -> io::Result<()> {
-    let request = match http::read_request(conn) {
-        Ok(Some(request)) => request,
-        Ok(None) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-            let reply = http::Reply::text(400, &format!("Bad request: {error}\n"));
-            return http::write_reply(conn, &reply, false);
+    for count in 0..MAX_KEEPALIVE_REQUESTS {
+        if count > 0 {
+            conn.expect_keep_alive();
         }
-        Err(error) => return Err(error),
-    };
-    api::handle(app, &request, conn)
+        let request = match http::read_request(conn) {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            Err(error)
+                if count > 0
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::UnexpectedEof
+                    ) =>
+            {
+                return Ok(());
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                let reply = http::Reply::text(400, &format!("Bad request: {error}\n"));
+                return http::write_reply(conn, &reply, false);
+            }
+            Err(error) => return Err(error),
+        };
+        if !api::handle(app, &request, conn)? {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------- housekeeping

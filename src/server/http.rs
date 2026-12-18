@@ -22,6 +22,7 @@ pub struct Request {
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+    pub keep_alive: bool,
 }
 
 impl Request {
@@ -168,6 +169,20 @@ pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
         return Err(bad("the request ended inside its body"));
     }
 
+    let keep_alive = match headers.get("connection") {
+        Some(value) => {
+            let lower = value.to_ascii_lowercase();
+            if lower.split(',').any(|t| t.trim() == "close") {
+                false
+            } else if version == "HTTP/1.1" {
+                true
+            } else {
+                lower.split(',').any(|t| t.trim() == "keep-alive")
+            }
+        }
+        None => version == "HTTP/1.1",
+    };
+
     Ok(Some(Request {
         method: method.to_string(),
         target: target.to_string(),
@@ -175,6 +190,7 @@ pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
         query,
         headers,
         body,
+        keep_alive,
     }))
 }
 
@@ -291,6 +307,7 @@ fn reason(status: u16) -> &'static str {
         204 => "No Content",
         301 => "Moved Permanently",
         302 => "Found",
+        304 => "Not Modified",
         308 => "Permanent Redirect",
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -309,16 +326,35 @@ fn reason(status: u16) -> &'static str {
 /// The headers every answer carries. `no_store` is for `/api`, where nothing
 /// may be kept.
 pub fn common_headers(no_store: bool) -> String {
+    common_headers_conn(no_store, false)
+}
+
+fn common_headers_conn(no_store: bool, keep_alive: bool) -> String {
     format!(
         "Content-Security-Policy: {CONTENT_SECURITY_POLICY}\r\n\
          X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
-         Cache-Control: {}\r\nConnection: close\r\n",
-        if no_store { "no-store" } else { "no-cache" }
+         Cache-Control: {}\r\nConnection: {}\r\n",
+        if no_store { "no-store" } else { "no-cache" },
+        if keep_alive {
+            "keep-alive\r\nKeep-Alive: timeout=15"
+        } else {
+            "close"
+        }
     )
 }
 
-/// Write one answer.
+/// Write one answer, closing the connection afterwards.
 pub fn write_reply(conn: &mut Transport, reply: &Reply, no_store: bool) -> io::Result<()> {
+    write_reply_keep_alive(conn, reply, no_store, false)
+}
+
+/// Write one answer, optionally keeping the HTTP/1.1 connection alive.
+pub fn write_reply_keep_alive(
+    conn: &mut Transport,
+    reply: &Reply,
+    no_store: bool,
+    keep_alive: bool,
+) -> io::Result<()> {
     conn.expect_reply();
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}",
@@ -326,7 +362,7 @@ pub fn write_reply(conn: &mut Transport, reply: &Reply, no_store: bool) -> io::R
         reason(reply.status),
         reply.content_type,
         reply.body.len(),
-        common_headers(no_store),
+        common_headers_conn(no_store, keep_alive),
     );
     for (name, value) in &reply.headers {
         head.push_str(name);
@@ -336,6 +372,8 @@ pub fn write_reply(conn: &mut Transport, reply: &Reply, no_store: bool) -> io::R
     }
     head.push_str("\r\n");
     conn.write_all(head.as_bytes())?;
-    conn.write_all(&reply.body)?;
+    if !reply.body.is_empty() {
+        conn.write_all(&reply.body)?;
+    }
     conn.flush()
 }
