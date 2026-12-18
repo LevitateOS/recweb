@@ -130,6 +130,14 @@ impl Session {
             .unwrap_or(false)
     }
 
+    pub fn admin_idle(&self) -> bool {
+        self.admin
+            .lock()
+            .ok()
+            .and_then(|when| *when)
+            .is_some_and(|when| when.elapsed() > ADMIN_IDLE)
+    }
+
     /// A request came in. One the person made keeps administrator access on; a
     /// page's own reading, and following a run, do not. Access that has been
     /// idle for too long is not kept by either.
@@ -631,7 +639,7 @@ fn housekeeping(app: Arc<App>, idle_exit_secs: u64) {
         // Administrator access without a request the person made. Each in its
         // own time: a helper that does not answer holds up nobody else.
         for session in app.see() {
-            if session.admin_on() {
+            if session.admin_idle() {
                 thread::spawn(move || session.end_idle_admin());
             }
         }

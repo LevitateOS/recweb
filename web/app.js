@@ -368,9 +368,9 @@ function buildGate() {
     submit.textContent = "Signing in…";
     error.classList.add("gone");
     try {
-      await api.signIn(user.value.trim(), password.value);
+      const hello = await api.signIn(user.value.trim(), password.value);
       password.value = "";
-      state.hello = await api.hello();
+      state.hello = hello;
       // The form is gone: the focus goes to the first page's heading.
       state.focusFirst = true;
       render();
@@ -729,7 +729,7 @@ function stopPolling() {
 let beating = false;
 
 async function heartbeat() {
-  if (state.offline || !state.hello || beating) return;
+  if (state.offline || !state.hello || beating || document.hidden) return;
   beating = true;
   try {
     const hello = await api.automatic(() => api.hello());

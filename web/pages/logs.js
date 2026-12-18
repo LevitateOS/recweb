@@ -4,7 +4,7 @@
 // older lines on request and follow new ones. The answer is oldest first; the
 // page shows the newest at the top, as the design does.
 
-import { ask } from "../api.js";
+import { ask, automatic } from "../api.js";
 import { el } from "../kit/dom.js";
 import { flash } from "../kit/frame.js";
 import { button, copyForAgent, head, panel, select, stack } from "../kit/panel.js";
@@ -210,13 +210,13 @@ async function reload() {
 }
 
 async function tick() {
-  if (ticking) return;
+  if (ticking || document.hidden) return;
   ticking = true;
   const mine = generation;
   try {
     // 200 lines at a time, until none are left.
     for (;;) {
-      const answer = await ask("logs.read", args(newest ? { after: newest } : {}));
+      const answer = await automatic(() => ask("logs.read", args(newest ? { after: newest } : {})));
       if (mine !== generation || !following) return;
       if (answer?.available === false) {
         stopFollowing();
