@@ -164,7 +164,7 @@ pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
     }
     reader.get_mut().expect_body();
     let mut body = Vec::new();
-    reader.take(length as u64).read_to_end(&mut body)?;
+    reader.by_ref().take(length as u64).read_to_end(&mut body)?;
     if body.len() < length {
         return Err(bad("the request ended inside its body"));
     }
