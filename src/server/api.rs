@@ -21,7 +21,12 @@ const COOKIE_AGE: u64 = 12 * 60 * 60;
 
 /// Handle one HTTP request. Returns `Ok(true)` when the connection may be
 /// reused for another HTTP/1.1 keep-alive request, `Ok(false)` when it must close.
-pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::Result<bool> {
+pub fn handle(
+    app: &Arc<App>,
+    req: &http::Request,
+    conn: &mut Transport,
+    allow_keep_alive: bool,
+) -> io::Result<bool> {
     let no_store = req.path.starts_with("/api/");
 
     if !app.secure && !host_answers(req) {
@@ -157,7 +162,7 @@ pub fn handle(app: &Arc<App>, req: &http::Request, conn: &mut Transport) -> io::
             reply = reply.header("Set-Cookie", cookie(app, &session.token));
         }
     }
-    let keep_alive = req.keep_alive;
+    let keep_alive = allow_keep_alive && req.keep_alive;
     http::write_reply_keep_alive(conn, &reply, no_store, keep_alive)?;
     Ok(keep_alive)
 }

@@ -169,19 +169,21 @@ pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
         return Err(bad("the request ended inside its body"));
     }
 
-    let keep_alive = match headers.get("connection") {
-        Some(value) => {
-            let lower = value.to_ascii_lowercase();
-            if lower.split(',').any(|t| t.trim() == "close") {
-                false
-            } else if version == "HTTP/1.1" {
-                true
-            } else {
-                lower.split(',').any(|t| t.trim() == "keep-alive")
+    let pipelined = !reader.buffer().is_empty();
+    let keep_alive = !pipelined
+        && match headers.get("connection") {
+            Some(value) => {
+                let lower = value.to_ascii_lowercase();
+                if lower.split(',').any(|t| t.trim() == "close") {
+                    false
+                } else if version == "HTTP/1.1" {
+                    true
+                } else {
+                    lower.split(',').any(|t| t.trim() == "keep-alive")
+                }
             }
-        }
-        None => version == "HTTP/1.1",
-    };
+            None => version == "HTTP/1.1",
+        };
 
     Ok(Some(Request {
         method: method.to_string(),
@@ -356,14 +358,24 @@ pub fn write_reply_keep_alive(
     keep_alive: bool,
 ) -> io::Result<()> {
     conn.expect_reply();
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}",
-        reply.status,
-        reason(reply.status),
-        reply.content_type,
-        reply.body.len(),
-        common_headers_conn(no_store, keep_alive),
-    );
+    let no_body = matches!(reply.status, 204 | 304);
+    let mut head = if no_body {
+        format!(
+            "HTTP/1.1 {} {}\r\n{}",
+            reply.status,
+            reason(reply.status),
+            common_headers_conn(no_store, keep_alive),
+        )
+    } else {
+        format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}",
+            reply.status,
+            reason(reply.status),
+            reply.content_type,
+            reply.body.len(),
+            common_headers_conn(no_store, keep_alive),
+        )
+    };
     for (name, value) in &reply.headers {
         head.push_str(name);
         head.push_str(": ");
@@ -372,7 +384,7 @@ pub fn write_reply_keep_alive(
     }
     head.push_str("\r\n");
     conn.write_all(head.as_bytes())?;
-    if !reply.body.is_empty() {
+    if !no_body && !reply.body.is_empty() {
         conn.write_all(&reply.body)?;
     }
     conn.flush()

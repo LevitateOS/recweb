@@ -467,6 +467,7 @@ impl Transport {
     /// Say over TLS that nothing follows, so that the other end can tell a
     /// whole answer from one that was cut.
     fn finish(&mut self) {
+        self.socket().until = Some(Instant::now() + Duration::from_secs(2));
         if let Transport::Tls(stream) = self {
             stream.conn.send_close_notify();
             let _ = stream.flush();
@@ -641,7 +642,7 @@ fn serve_one(app: &Arc<App>, conn: &mut Transport) -> io::Result<()> {
             }
             Err(error) => return Err(error),
         };
-        if !api::handle(app, &request, conn)? {
+        if !api::handle(app, &request, conn, count + 1 < MAX_KEEPALIVE_REQUESTS)? {
             return Ok(());
         }
     }
