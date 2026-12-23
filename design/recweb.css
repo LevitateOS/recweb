@@ -103,8 +103,7 @@
 .code .ln{display:block;min-height:1.55em}
 .code b{font-weight:600}.code i{font-style:normal;color:var(--mute)}.code u{text-decoration:none;color:var(--ok)}.code s{text-decoration:none;color:var(--bad)}.code em{font-style:normal;color:var(--warn)}
 
-/* The two roots. */
-.root h2{font-size:21px;font-weight:600;line-height:1.2}
+/* Things below each other. */
 .col{display:flex;flex-direction:column;align-items:stretch;gap:10px;width:min(430px,100%)}
 
 /* A question over the page, and sign in. */
@@ -131,4 +130,59 @@
 .plan{grid-template-columns:repeat(4,auto)}.plan>:nth-child(5n+1){grid-column:1/-1}
 .status{padding:6px 14px}.status button,.status a{min-height:36px}.sticky{position:static}
 .facts{grid-template-columns:86px minmax(0,1fr)}
+}
+
+.row.foot{justify-content:flex-end}
+
+/* A and B: two bands that touch when they are the same and part when they
+   differ. The one in use is filled, the open one is an outline. */
+.ab{display:flex;flex-direction:column}
+.ab.apart{gap:10px}
+.lane{display:grid;grid-template-columns:44px minmax(0,1.2fr) minmax(0,1fr) auto;align-items:center;gap:4px 18px;min-height:66px;padding:9px 20px;border:1.5px solid var(--accent);background:var(--surface)}
+.lane.on{border-color:var(--band);background:var(--band);color:var(--on-band)}
+.lane .letter{font-size:40px;line-height:1;color:var(--accent)}
+.lane.on .letter{color:inherit}
+.lane .state{display:flex;align-items:center;gap:7px}
+.lane .state svg{width:15px;height:15px;flex:none}
+.lane .differs{text-align:right}
+.dots{display:flex;align-items:center}
+.dots i{width:12px;height:12px;flex:none;border:2px solid var(--accent);border-radius:50%}
+.dots i.full{background:var(--accent)}
+.lane.on .dots i{border-color:currentColor}.lane.on .dots i.full{background:currentColor}
+.dots i+i{margin-left:16px;position:relative}
+.dots i+i::before{content:"";position:absolute;right:100%;top:3px;width:18px;border-top:2px solid var(--accent);margin-right:1px}
+.lane.on .dots i+i::before{border-color:currentColor}
+
+/* One change: its mark, its name, and where it is. */
+.r.ch{grid-template-columns:36px minmax(0,1fr) auto}
+.r.ch .tile svg{width:18px;height:18px}
+.r.ch strong,.r.ch small,.files,.page .panel p{overflow-wrap:anywhere}
+.r.ch .end{display:flex;align-items:center;justify-content:flex-end;gap:8px 14px;flex-wrap:wrap}
+.r.ch .under{grid-column:2/-1}
+.rw ul.files{display:flex;flex-direction:column;gap:3px;padding:8px 12px;border:1px solid var(--hair);border-radius:3px;background:var(--sunken);list-style:none}
+.rw .panel.rows>.r.need .b{white-space:nowrap}
+
+/* A choice of one. */
+fieldset.picks,fieldset.keep{margin:0;min-width:0}
+fieldset.keep{display:flex;flex-wrap:wrap;gap:4px 20px;padding:0;border:0}
+fieldset.keep legend{float:left;padding:0;font-weight:700;color:var(--warn)}
+fieldset.picks legend{float:left;padding:0 0 4px;font-weight:700}
+.pick{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.pick input{flex:none;width:18px;height:18px;margin:1px 0;accent-color:var(--accent)}
+.pick span{min-width:0;overflow-wrap:anywhere}
+.pick small{display:block;font-size:inherit;color:var(--dim)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* recab is looking. */
+.waiting{display:flex;align-items:center;gap:12px;min-height:32px}
+.waiting i{flex:none;width:16px;height:16px;border:2px solid var(--rule);border-top-color:var(--accent);border-radius:50%;animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+
+@container (max-width:760px){
+.lane{grid-template-columns:36px minmax(0,1fr);padding:10px 14px}.lane .dots{display:none}
+.lane .differs{grid-column:2;text-align:left}.lane .differs:empty{display:none}
+.r.ch .end{grid-column:2/-1;justify-content:flex-start;justify-self:start}
+.pick{min-height:44px;align-items:center}.picks .pick{align-items:flex-start;padding:6px 0}
+fieldset.keep{flex-direction:column}
+.page .row.foot{justify-content:stretch}.page .row.foot>.b{flex:1 1 auto;white-space:normal;padding:6px 14px}
 }

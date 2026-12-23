@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The two roots</title>
+<title>B has 4 changes to try</title>
 <link rel="stylesheet" href="./recweb.css">
 </head>
 <body style="margin:0">
@@ -16,7 +16,7 @@
 <a href="Sources.html"><span>Sources</span></a>
 <a href="Keeps.html"><span>Storage</span></a>
 <div class="g">Recab</div>
-<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<a class="on" aria-current="page" href="Roots.html"><span>A and B</span></a>
 <div class="g">Server</div>
 <a href="Overview.html"><span>Overview</span></a>
 <a href="Services.html"><span>Services</span></a>
@@ -33,7 +33,7 @@
 <a href="Sources.html"><span>Sources</span></a>
 <a href="Keeps.html"><span>Storage</span></a>
 <div class="g">Recab</div>
-<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<a class="on" aria-current="page" href="Roots.html"><span>A and B</span></a>
 <div class="g">Server</div>
 <a href="Overview.html"><span>Overview</span></a>
 <a href="Services.html"><span>Services</span></a>
@@ -43,10 +43,10 @@
 <a href="Terminal.html"><span>Terminal</span></a>
 </nav>
 <main class="page">
-<div class="hd"><div><h1>The two roots</h1></div></div><div class="two"><section class="panel root on"><h2>Root A</h2><p><strong>Booted — locked</strong></p><p>Starts at the next boot.</p></section><section class="panel root "><h2>Root B</h2><p><strong>Other — unlocked</strong></p><p>Mounted at <span class="m">/run/recab/other</span>.</p><p>Holds a copy of the booted root.</p><p>Recorded 30 November 2026 at 08:40.</p></section></div><div class="col"><a class="b " href="BeforeCopy.html">Make the other root a copy of the booted root</a><button class="b " type="button">Start the other root at the next boot</button><button class="b " type="button">Restart now</button></div><h2>Updates</h2><section class="panel "><h2>Release 1.1 is available</h2><p>This system runs EmberOS 1.0. Released 11 December 2026. Download size: 412 MiB.</p><a class="l" href="Roots.html">Read what is new in release 1.1</a><p class="dim">Found by the automatic check on 13 December 2026 at 06:00.</p><div class="row"><button class="b " type="button">Check for updates</button><a class="b p" href="BeforeRelease.html">Install 1.1 into the other root</a></div></section><h2>Settings in /etc</h2><p>Shared by both roots. They are stored in <span class="m">/var/lib/recab/etc/upper</span>.</p>
+<div class="hd"><div><h1>B has 4 changes to try</h1><p>Restart to use B. If B does not start, this computer starts A again by itself.</p></div></div><div class="ab apart"><div class="lane on"><b class="letter">A</b><div><strong class="state"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"></rect><path d="M5 7V5a3 3 0 0 1 6 0v2"></path></svg>Locked</strong><span>You are using this one</span></div><span class="dots" aria-hidden="true"></span><strong class="differs">No changes</strong></div><div class="lane"><b class="letter">B</b><div><strong class="state"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none"></rect><path d="M5 7V5a3 3 0 0 1 5.6-1.5"></path></svg>Open</strong><span>Changes go in here</span></div><span class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span><strong class="differs">4 changes</strong></div></div><section class="panel rows" aria-label="What differs"><div class="r ch"><span class="tile" aria-hidden="true">M</span><div><strong>Mesa</strong><small>updated to 26.3.1</small></div><div class="end">Only in B</div></div><div class="r ch"><span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"></path><path d="M9.5 1.5v3h3M5.5 8.5h5M5.5 11h5"></path></svg></span><div><strong>/usr/lib/udev/rules.d/60-disk.rules</strong><small>changed by hand</small></div><div class="end">Only in B</div></div><div class="r ch"><span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"></path><path d="M9.5 1.5v3h3M5.5 8.5h5M5.5 11h5"></path></svg></span><div><strong>/usr/share/plymouth/themes/old</strong><small>removed by hand</small></div><div class="end">Only in B</div></div><div class="r ch"><span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z"></path><path d="M9.5 1.5v3h3M5.5 8.5h5M5.5 11h5"></path></svg></span><div><strong>340 files in /usr/local</strong><small>added by hand</small></div><div class="end"><button class="b" type="button" aria-label="Show files: 340 files in /usr/local">Show files</button>Only in B</div></div></section><p class="dim">The files of B are in <span class="m">/run/recab/other</span>.</p><div class="row foot"><button class="b" type="button">Undo the changes…</button><a class="b p" href="BeforeRestart.html">Restart into B</a></div><h2>Updates</h2><div><section class="panel"><h2>Not checked yet</h2><p>This system runs EmberOS 1.0. Nothing has asked whether a newer release exists.</p><div class="row"><button class="b" type="button">Check for updates</button></div></section></div><h2 id="settings">Settings of both</h2><p>A and B use the same settings. Starting the other one does not undo a setting, and does not bring back a deleted document.</p><h3>Saved settings</h3><section class="panel rows" aria-label="Saved settings"><div class="r"><span>No settings are saved yet.</span></div></section><h3>Changed on this computer</h3><section class="panel rows" aria-label="Changed on this computer"><div class="r"><span>Not looked for yet. Putting a release into B looks for your settings that hide a file the system ships, and lists them here.</span></div></section>
 </main>
 </div>
-<footer class="status"><span>Read at 09:12</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+<footer class="status"><span>You are using A. It is locked, and B is open.</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
 </div>
 </body>
 </html>

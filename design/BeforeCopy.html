@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Make root B a copy of root A</title>
+<title>Copy B to A?</title>
 <link rel="stylesheet" href="./recweb.css">
 </head>
 <body style="margin:0">
@@ -16,7 +16,7 @@
 <a href="Sources.html"><span>Sources</span></a>
 <a href="Keeps.html"><span>Storage</span></a>
 <div class="g">Recab</div>
-<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<a class="on" aria-current="page" href="Roots.html"><span>A and B</span></a>
 <div class="g">Server</div>
 <a href="Overview.html"><span>Overview</span></a>
 <a href="Services.html"><span>Services</span></a>
@@ -33,7 +33,7 @@
 <a href="Sources.html"><span>Sources</span></a>
 <a href="Keeps.html"><span>Storage</span></a>
 <div class="g">Recab</div>
-<a class="on" aria-current="page" href="Roots.html"><span>The two roots</span></a>
+<a class="on" aria-current="page" href="Roots.html"><span>A and B</span></a>
 <div class="g">Server</div>
 <a href="Overview.html"><span>Overview</span></a>
 <a href="Services.html"><span>Services</span></a>
@@ -43,10 +43,10 @@
 <a href="Terminal.html"><span>Terminal</span></a>
 </nav>
 <main class="page">
-<div class="hd"><div><h1>Make root B a copy of root A?</h1><p>Nothing has started. This is what will happen if you go on.</p></div></div><section class="panel "><h2>What happens</h2><ul class="say"><li>Root B is overwritten with a fresh copy of root A. Changes made there by hand are lost.</li><li>Programs waiting only in root B are written into it again at the next system change Recipe makes.</li><li>Root B cannot be started until the copy has finished.</li><li>Root A is not changed.</li><li>Administrator access is on, so no password is asked.</li></ul></section><section class="panel "><h2>The command that runs</h2><dl class="facts"><dt>Command</dt><dd class="m">sudo recab copy --machine-events --stop-on-stdin-close</dd></dl></section><div class="row" style="justify-content: flex-end"><a class="b " href="Roots.html">Cancel</a><a class="b p" href="ReleaseRun.html">Overwrite root B</a></div>
+<div class="hd"><div><h1>Copy B to A?</h1><p>Nothing has started. This is what will happen if you go on.</p></div></div><section class="panel"><h2>What happens</h2><ul class="say"><li>A becomes the same as B.</li><li>The system from before, which A is now, is gone.</li><li>You can keep using B. A cannot be started until this is finished.</li><li>Administrator access is on, so no password is asked.</li></ul></section><section class="panel"><h2>The command that runs</h2><dl class="facts"><dt>Command</dt><dd><span class="m">sudo recab copy --machine-events --stop-on-stdin-close</span></dd></dl></section><div class="row foot"><a class="b" href="Roots.html">Cancel</a><a class="b p" href="CopyRun.html">Copy B to A</a></div>
 </main>
 </div>
-<footer class="status"><span>Read at 09:12</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
+<footer class="status"><span>You are using B. It is locked, and A is open.</span><button type="button">Read again</button><span class="sp"></span><a href="Roots.html">Check for updates</a></footer>
 </div>
 </body>
 </html>
