@@ -159,6 +159,10 @@ function recabRow(status) {
   if (status.other_healthy === false) {
     return need(`${O} should not be started`, eachWithoutCommands(status.other_problems)[0] || "Its checks found a problem.");
   }
+  // What is listed is not the whole difference then, so nothing is offered here.
+  if (status.relation === "unknown") {
+    return need("recab cannot tell how A and B compare", "See A and B for what it knows and what you can do.");
+  }
   const its = changesOf(status, O);
   if (its.length && changesOf(status, B).length) {
     return need(
