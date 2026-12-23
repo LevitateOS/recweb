@@ -201,7 +201,7 @@ export const page = {
     data = next || {};
     root = stack();
     if (data.gone) {
-      root.append(el("p", { class: "dim" }, "Taking you to the two roots…"));
+      root.append(el("p", { class: "dim" }, "Taking you to A and B…"));
       return root;
     }
     show();

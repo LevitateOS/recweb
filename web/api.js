@@ -1,8 +1,8 @@
 // What the page asks the server. Every failure is a Refusal.
 //
-// The exports the pages use are the ones of PLAN.md 3.5: ask, change, follow,
-// stop, runs and openTerminal. The session calls (hello, signIn, signOut,
-// adminOn, adminOff) belong to the frame; automatic(), onNeedsAdmin(),
+// The exports the pages use are the ones of PLAN.md 3.5: ask, askAsAdmin,
+// change, follow, stop, runs and openTerminal. The session calls (hello,
+// signIn, signOut, adminOn, adminOff) belong to the frame; automatic(), onNeedsAdmin(),
 // onOffline() and onSignedOut() are how the frame marks a read the page makes
 // by itself, how a change meets "administrator access is needed", and how it
 // hears that the server went away or the session ended.
@@ -200,6 +200,12 @@ export async function ask(op, args, options) {
   const query = encodeURIComponent(JSON.stringify(args || {}));
   const marked = options && options.auto !== undefined ? options.auto : auto > 0;
   return request("GET", `/api/op/${encodeURIComponent(op)}?args=${query}`, undefined, marked);
+}
+
+// The same for one only the administrator may ask: it asks for the password
+// first where a change would. The person pressed for it, so it is not marked.
+export async function askAsAdmin(op, args) {
+  return withAdmin(() => ask(op, args, { auto: false }));
 }
 
 // An operation that changes something: its answer, or {run: id}, or a Refusal.

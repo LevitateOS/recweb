@@ -248,25 +248,8 @@ export function wentWhere(answer) {
 }
 
 // The result of a run that failed in a way only this program knows, or null.
-// recab says an exit 21 in its own words on stderr, not in an event: the page
-// of the two roots knows which refusal it is and has the way on.
-export function ownResult({ code, op, lines, reason, failure, record }) {
-  const paused = pausePanel({ code, failure, record, back: "/installed" });
-  if (paused) return paused;
-  const refusal = lines.filter((line) => String(line).includes("recab:")).pop() || reason;
-  if (code !== 21 || op !== "recab.copy" || !refusal) return null;
-  return panel(
-    "The copy stopped",
-    { tone: "wrong" },
-    el("p", {}, String(refusal).replace(/^recab: (\[[^\]]*\] )?/, "")),
-    el(
-      "div",
-      { class: "row" },
-      copyForAgent(() => String(refusal)),
-      el("a", { class: "b p", href: "#/roots" }, "The two roots"),
-    ),
-  );
-}
+// The runs that write a root have a page of their own (kit/release.js).
+export const ownResult = ({ code, failure, record }) => pausePanel({ code, failure, record, back: "/installed" });
 
 // ---- where the two programs' pages differ --------------------------------------
 

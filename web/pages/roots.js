@@ -1,13 +1,14 @@
-// The two roots: `recab status --json`, the copy of the booted root, the pick
-// for the next boot, the restart, the release of the other root and the
-// settings in /etc. Brief 5.
+// A and B, the two roots: what differs between them, what can be done about
+// it, the release of the other one and the settings of both. The Recab app is
+// the reference for what is said, in what order, and when a button is there;
+// every state of `gui/recab/fixtures/recab` has its page here.
 //
-// Every state of `gui/recab/fixtures/recab` has its page here: booted-b, once,
-// not-mounted, not-bootable, no-default, copy-failing, changed, fstab, saved,
-// temporary, locked, older, starting, held-back, not-default, unhealthy, menu
-// and up-to-date.
+// Two things are other than in the app, because this is a page and often of a
+// computer far away: whatever overwrites or restarts has a page before it with
+// what happens and the command, and the page before a restart says who is
+// signed in and that this page waits for the server.
 
-import { ask, change, hello, runs } from "../api.js";
+import { ask, askAsAdmin, change, hello, runs } from "../api.js";
 import { el } from "../kit/dom.js";
 import { button, copyForAgent, head, panel, problem, say, stack } from "../kit/panel.js";
 import { before } from "../kit/before.js";
@@ -16,48 +17,1082 @@ import {
   releaseCard,
   releaseState,
   restartNow,
+  rootsRunWords,
   unfinishedWords,
   whatRunSaid,
   whenText,
 } from "../kit/release.js";
+import {
+  bands,
+  changeKey,
+  changeName,
+  changeRow,
+  changesOf,
+  changesWords,
+  eachWithoutCommands,
+  fileLines,
+  goesBackByItself,
+  holdsRelease,
+  namesCommand,
+  notDefault,
+  readStatus,
+  refusedForHealth,
+  serviceName,
+  startsNext,
+  waiting,
+  waitsForKeep,
+  withoutCommands,
+} from "../kit/roots.js";
 import { adminLine } from "../kit/shell.js";
-import { flash, go, readAgain, setStatus } from "../kit/frame.js";
-import { bytes, quiet, refusalText } from "../kit/words.js";
+import { adminIsOn, flash, go, readAgain, setStatus } from "../kit/frame.js";
+import { bytes, cap, list as names, quiet, refusalText } from "../kit/words.js";
 
 const dim = (text) => say(text, "dim");
+const row = (...children) => el("div", { class: "row" }, ...children);
 
+// What was read, and the element it is drawn in.
 let data = null;
 let root = null;
 
-function startsNext(s) {
-  return s.next_boot_once || s.boot_default || "";
+// What the page shows: "list" (A and B), "moment" (when to copy), "combine"
+// (its plan), "warn" (what would be missing or lost), or "question" (a page
+// that nothing redraws).
+let view = { kind: "list" };
+
+// The search for changes made by hand: "idle", "running", "declined" (no
+// password was given) or "failed".
+let look = { state: "idle", said: "", done: null };
+// The files of a group, which only the full search names; by change.
+let full = new Map();
+// The groups whose files are shown.
+let open = new Set();
+// The choice of when to copy, before "OK".
+let moment = "";
+// The person asked to choose the moment, or kept the booted root just now.
+let momentAsked = false;
+
+const status = () => data.status;
+const booted = () => data.status.booted;
+const other = () => data.status.other;
+const mine = () => changesOf(data.status, booted());
+const its = () => changesOf(data.status, other());
+
+const usable = () => `You can keep using ${booted()}. ${other()} cannot be started until this is finished.`;
+
+// ---------------------------------------------------------------- drawing
+
+function put(...children) {
+  root.replaceChildren(...children.filter(Boolean));
 }
 
-function notDefault(s) {
-  return s.booted_is_default === false;
+function draw() {
+  if (!data.status) drawProblem();
+  else if (view.kind === "warn") drawWarning();
+  else if (view.kind === "combine") drawCombine();
+  else if (view.kind === "moment") drawMoment();
+  else if (view.kind === "list") drawList();
 }
 
-function waitsForKeep(s) {
-  return notDefault(s) && s.other_bootable === true;
+// A page that nothing redraws until the person leaves it.
+function question(...children) {
+  view = { kind: "question" };
+  put(...children);
+  window.scrollTo(0, 0);
 }
 
-function otherUnhealthy(s) {
-  return s.other_healthy === false;
+// Back to A and B. An address that asked for a question is left with it.
+function back() {
+  view = { kind: "list" };
+  if (location.hash.includes("?")) go("/roots");
+  else draw();
 }
 
-function rollbackPromise(previous) {
-  return (
-    `If it does not finish starting, the computer starts root ${previous} again on its own. If it finishes ` +
-    `starting with a service failing that worked on root ${previous}, it stays running but is not kept: ` +
-    `the next start goes back to root ${previous}, unless you choose to keep it.`
+function drawProblem() {
+  if (data.permission) {
+    // No fault: recab reads the boot entries, which this person may not.
+    put(
+      head("A and B"),
+      say(
+        "This page shows the two copies of the system on this computer, A and B: the one you are using and the other " +
+          "one. It asks for the administrator password to read them.",
+      ),
+      row(button("Read the two systems", { main: true, onPress: readAsAdmin })),
+    );
+    return;
+  }
+  put(head("A and B could not be read"), problem(data.problem, () => readAgain()));
+}
+
+async function readAsAdmin() {
+  try {
+    await askAsAdmin("recab.changes");
+  } catch (error) {
+    if (error && error.kind === "cancelled") return;
+    // The status says what is wrong itself.
+  }
+  readAgain();
+}
+
+function drawList() {
+  setStatus(`You are using ${booted()}. It is locked, and ${other()} is open.`);
+  const state = stateNow();
+  put(
+    head(state.title, state.body),
+    bands(status()),
+    ...state.notices,
+    ...changesPanel(state),
+    state.actions.length ? el("div", { class: "row foot" }, ...state.actions) : null,
+    el("h2", {}, "Updates"),
+    updates(),
+    el("h2", { id: "settings" }, "Settings of both"),
+    ...settings(),
   );
 }
 
-function savedBefore(saved, release) {
-  const serial = Number(saved.serial || 0);
-  if (serial > 0 && serial === Number(release.serial || 0) && release.version) return release.version;
-  return `release serial ${serial}`;
+// A notice above the list. `warn`: something to look at.
+function notice(title, lines, { warn = true, actions = [] } = {}) {
+  return panel(title, { tone: warn ? "open" : "plain" }, ...lines.map((line) => say(line)), actions.length ? row(...actions) : null);
 }
+
+function changesPanel(state) {
+  const changes = state.quiet ? [] : [...mine(), ...its()];
+  if (!changes.length && look.state !== "running") {
+    if (!state.empty) return [];
+    return [panel("Nothing is different", {}, say(state.empty), dim(filesPlace()))];
+  }
+  const rows = changes.map((one) => {
+    const where = `Only in ${one.root}`;
+    if (one.kind !== "files") return changeRow(one, { where });
+    const key = changeKey(one);
+    const known = full.get(key) || one;
+    const lines = fileLines(known);
+    const shown = open.has(key) && lines.length > 0;
+    return changeRow(one, {
+      where,
+      lines: shown ? lines : null,
+      toggle: {
+        label: shown ? "Hide" : "Show files",
+        go: () => {
+          if (!open.delete(key)) open.add(key);
+          // Their names are not known yet: recab is asked for them.
+          if (!lines.length) startLook();
+          draw();
+        },
+      },
+    });
+  });
+  if (look.state === "running") rows.push(el("div", { class: "r" }, waiting("Looking for changes made by hand…")));
+  const section = el("section", { class: "panel rows", "aria-label": "What differs" }, ...rows);
+  return [section, its().length || mine().length ? dim(filesPlace()) : null];
+}
+
+// The app opens a file manager here.
+function filesPlace() {
+  const s = status();
+  return s.other_mount ? ["The files of ", other(), " are in ", el("span", { class: "m" }, s.other_mount), "."] : `${other()} is not mounted.`;
+}
+
+// ---------------------------------------------------------------- the state
+
+// The title, the notices and the buttons of the state recab describes.
+function stateNow() {
+  const s = status();
+  const B = booted();
+  const O = other();
+  const here = mine();
+  const there = its();
+  const off = waitsForKeep(s);
+  const startOlder = (main) => button(`Start ${O}…`, { main, onPress: () => warn("start") });
+  const copyOver = (main) => button(`Copy ${B} over ${O}…`, { main, off, onPress: () => warn("drop") });
+  const copyNow = (words) => button(words, { main: true, off, onPress: () => askCopy() });
+
+  if (data.going) {
+    return {
+      title: rootsRunWords(data.going, { booted: B, other: O }).title,
+      body: usable(),
+      notices: [],
+      quiet: true,
+      actions: [button("Show how far it is", { main: true, onPress: () => go(`/run/${data.going.id}`) })],
+    };
+  }
+
+  if (s.startup === "held_back") {
+    const units = Array.isArray(s.new_failures) ? s.new_failures : [];
+    const title = units.length ? `${names(units.map(serviceName))} did not start` : "A service did not start";
+    const words = `It did start on ${O}. All other services are running.`;
+    return {
+      title: `${B} is running, but not everything started`,
+      body: `The next start goes back to ${O}, unless you keep ${B}.`,
+      notices: [
+        notice(title, [words], {
+          actions: [
+            button("Open its log", { onPress: () => go("/logs") }),
+            copyForAgent(() => `${title} on root ${B}.\n${words} It did not happen on root ${O}. Failed units: ${units.join(", ")}.`),
+          ],
+        }),
+      ],
+      actions: [
+        button(`Keep ${B}`, { onPress: () => askKeep() }),
+        button(`Restart into ${O}`, { main: true, onPress: () => askRestartInto({ pick: false }) }),
+      ],
+    };
+  }
+
+  const notices = noticesNow();
+  const untouched = `${O} cannot be started until this is finished. ${B}, which you are using, is untouched.`;
+
+  if (s.unfinished === "combine") {
+    return {
+      title: `Combining into ${O} did not finish`,
+      body: `Finish it, or give it up by copying ${B} over ${O}.`,
+      notices: [notice(`The changes of ${O} are saved`, [untouched]), ...notices],
+      actions: [copyOver(false), button("Finish combining", { main: true, off, onPress: () => askFinishCombine() })],
+    };
+  }
+  if (s.other_bootable === false) {
+    const what = s.unfinished === "recipe" ? "A change" : "A copy or update";
+    return {
+      title: `${O} is not finished`,
+      body: `Copy ${B} to ${O} to finish it.`,
+      notices: [notice(`${what} into ${O} did not finish`, [untouched]), ...notices],
+      actions: [copyNow(`Copy ${B} to ${O} now`)],
+    };
+  }
+  if (s.relation === "unknown") {
+    return {
+      title: "recab cannot tell how A and B compare",
+      body: `There is no record yet of when they were last the same. Copy ${B} to ${O} once, and recab can tell from then on.`,
+      notices,
+      actions: [startOlder(false), copyOver(true)],
+    };
+  }
+  if (!here.length && !there.length) {
+    if (look.state === "running") {
+      return {
+        title: `Looking at ${O}`,
+        body: `recab compares the files of ${O} with how they were when A and B were last the same.`,
+        notices,
+        actions: [],
+      };
+    }
+    return {
+      title: s.by_hand_checked ? "A and B are the same" : "A and B have the same programs",
+      body: `You are using ${B}. Changes go into ${O}, so there is always one that works.`,
+      notices,
+      empty: s.by_hand_checked
+        ? `Ask your AI for a change, or change files in ${O} yourself. Whatever is different shows up here.`
+        : "",
+      actions: [button(`Put the newest release in ${O}`, { main: true, off, onPress: () => askRelease("") })],
+    };
+  }
+  if (here.length && there.length) {
+    const release = holdsRelease(there);
+    return {
+      title: "A and B each have changes the other does not",
+      body: release
+        ? `${O} holds another release. To combine them, start ${O} and combine there.`
+        : `${O} was changed before it was made the same as ${B}. Combine them to lose nothing.`,
+      notices,
+      actions: [
+        copyOver(false),
+        startOlder(release),
+        release ? null : button("Combine them…", { main: true, off, onPress: () => startCombine() }),
+      ].filter(Boolean),
+    };
+  }
+  if (there.length) {
+    return {
+      title: `${O} has ${changesWords(there.length)} to try`,
+      body: `Restart to use ${O}. ${goesBackByItself(O, B)}`,
+      notices,
+      actions: [
+        button("Undo the changes…", { off, onPress: () => warn("drop") }),
+        button(`Restart into ${O}`, { main: true, onPress: () => askRestartInto({ pick: true }) }),
+      ],
+    };
+  }
+  return {
+    title: `${O} is older than ${B}`,
+    body: `It is your way back. ${copyMoment()}`,
+    notices,
+    actions: [
+      startOlder(false),
+      button("Choose another moment…", {
+        onPress: () => {
+          view = { kind: "moment", asked: true };
+          moment = "";
+          draw();
+        },
+      }),
+      copyNow(`Copy ${B} to ${O} now`),
+    ],
+  };
+}
+
+// When the booted root is copied over the older one.
+function copyMoment() {
+  const when = status().copy_when || {};
+  if (when.mode !== "days") return `${booted()} is copied to it right before the next change.`;
+  const due = Date.parse(when.due || "");
+  const days = Number.isFinite(due) ? Math.max(1, Math.ceil((due - Date.now()) / 86400000)) : Number(when.days) || 1;
+  return `In ${days === 1 ? "1 day" : `${days} days`}, ${booted()} is copied to it.`;
+}
+
+function noticesNow() {
+  const s = status();
+  const B = booted();
+  const O = other();
+  const keepFirst = waitsForKeep(s);
+  const all = [];
+  const aside = s.settings_set_aside;
+  if (aside && aside.fstab) {
+    all.push(
+      notice("Your change to /etc/fstab was set aside", [
+        `It was set aside ${aside.this_boot ? "at this start" : "at an earlier start"}: ${aside.fstab}.`,
+        `Mounts belong to A and B each. Put the line into ${s.other_mount || "/run/recab/other"}/etc/fstab and restart into ${O}.`,
+      ]),
+    );
+  }
+  if ((s.unfinished === "recipe" && s.other_bootable) || (!s.unfinished && s.other_writing)) {
+    all.push(
+      notice(`A change into ${O} is not finished`, [
+        `Recipe is still writing into ${O}, or was interrupted. What it wrote stays; copying ${B} to ${O} overwrites it.`,
+      ]),
+    );
+  }
+  if (s.other_healthy === false) {
+    const problems = eachWithoutCommands(s.other_problems);
+    all.push(
+      notice(
+        `${O} should not be started`,
+        [...(problems.length ? problems : ["The checks at this start found a problem."]), `Copying ${B} to ${O} fixes this.`],
+        { actions: [button(`Copy ${B} to ${O}…`, { off: keepFirst, onPress: () => warn("drop") })] },
+      ),
+    );
+  }
+  const notes = eachWithoutCommands(s.other_notes);
+  if (notes.length) all.push(notice(`About ${O}`, notes, { warn: false }));
+  if (notDefault(s)) {
+    const starting = s.startup === "starting";
+    all.push(
+      notice(
+        starting ? `${B} is still starting` : `The next start does not use ${B}`,
+        [
+          starting
+            ? "When it has started well it stays. You can also keep it now."
+            : `It goes back to ${s.boot_default || O}, unless you keep ${B}.`,
+          `Nothing is written into ${O} before ${B} is kept.`,
+        ],
+        { actions: [button(`Keep ${B}`, { onPress: () => askKeep() })] },
+      ),
+    );
+  }
+  if (s.next_boot_once === O) {
+    all.push(
+      notice(`${O} is used at the next start, once`, [], {
+        warn: false,
+        actions: [button(`Do not start ${O}`, { onPress: () => doNotStart() })],
+      }),
+    );
+  }
+  if (data.menu && holdsRelease(its())) {
+    all.push(notice(`Release ${data.menu.version} is in ${O}`, [data.menu.words]));
+  }
+  const hidden = hiddenSettings();
+  if (hidden.length) {
+    const version = data.hidden.version;
+    all.push(
+      notice(
+        hidden.length === 1
+          ? `1 of your settings hides a file release ${version} ships`
+          : `${hidden.length} of your settings hide files release ${version} ships`,
+        ["You can use the original under Settings of both."],
+        { actions: [button("Settings of both", { onPress: () => document.getElementById("settings").scrollIntoView() })] },
+      ),
+    );
+  }
+  if (!s.by_hand_checked && !s.unfinished && s.other_bootable && look.state !== "running") all.push(notLookedFor());
+  return all;
+}
+
+function notLookedFor() {
+  const again = button(look.state === "failed" ? "Try again" : "Look", { onPress: () => startLook() });
+  if (look.state === "idle") {
+    return notice("Changes made by hand were not looked for yet", adminIsOn() ? [] : ["It asks for the administrator password."], {
+      warn: false,
+      actions: [again],
+    });
+  }
+  return notice("Changes made by hand were not looked for", [lookProblem()], {
+    actions: [again, look.state === "failed" ? copyForAgent(() => look.said) : null].filter(Boolean),
+  });
+}
+
+// ---------------------------------------------------------------- looking for changes made by hand
+
+const lookProblem = () =>
+  look.state === "declined" ? "The administrator password was not given." : "recab could not compare the files.";
+
+// Compare the files. `auto`: the page does it by itself, which it does only
+// while that asks for no password.
+function startLook(auto = false) {
+  if (look.state === "running") return;
+  const shown = root;
+  const task = { state: "running", said: "", done: null };
+  look = task;
+  task.done = (async () => {
+    try {
+      const answer = await (auto ? ask("recab.changes", {}, { auto: true }) : askAsAdmin("recab.changes"));
+      const { status: read, problem: wrong } = readStatus(answer && answer.status);
+      if (!read) throw wrong;
+      if (look !== task || root !== shown) return;
+      take(read, answer);
+      // It answered, but the files were not compared, and no unfinished change explains that.
+      if (!read.by_hand_checked && !read.unfinished) look = { state: "failed", said: JSON.stringify(answer, null, 2), done: null };
+      else look = { state: "idle", said: "", done: null };
+    } catch (error) {
+      if (look !== task) return;
+      const declined = error && (error.kind === "cancelled" || error.kind === "needs-admin");
+      look = { state: declined ? "declined" : "failed", said: refusalText(error), done: null };
+    }
+    if (root === shown && root.isConnected) draw();
+  })();
+}
+
+// The status of the full answer, whose own list also names the files.
+function take(read, answer) {
+  data.status = read;
+  full = new Map();
+  if (!read.by_hand_checked) return;
+  for (const one of Array.isArray(answer.changes) ? answer.changes : []) full.set(changeKey(one), one);
+}
+
+// recab does one thing at a time. What the person asks for starts when the
+// search has ended.
+async function afterLooking() {
+  if (look.state !== "running") return;
+  flash("recab is still looking for changes made by hand. This starts when it is done.");
+  await look.done;
+}
+
+// ---------------------------------------------------------------- the warning
+
+// What would be missing ("start") or lost ("drop": a copy over the other root;
+// "release": a release, which begins with that copy) is looked for again, and
+// nothing but Cancel works before that list is complete.
+function warn(what, more = {}) {
+  view = { kind: "warn", what, ...more };
+  if (status().other_bootable) {
+    if (look.state !== "running") startLook();
+  } else {
+    look = { state: "idle", said: "", done: null };
+  }
+  draw();
+  window.scrollTo(0, 0);
+}
+
+function drawWarning() {
+  const s = status();
+  const B = booted();
+  const O = other();
+  const starting = view.what === "start";
+  const release = view.what === "release";
+  const listed = starting ? mine() : its();
+  const looking = look.state === "running";
+  const failed = look.state === "declined" || look.state === "failed";
+  const off = looking || failed;
+  let title;
+  let body;
+  let command = "";
+  const actions = [];
+
+  if (starting) {
+    const fork = mine().length > 0 && its().length > 0;
+    title = s.relation === "unknown" ? `${O} may be older than ${B}` : `${O} is older than ${B}`;
+    body = listed.length
+      ? `These are in ${B}, but not in ${O}. If you start ${O} now, you will not have them until you go back to ${B}.`
+      : s.relation === "unknown"
+        ? `recab cannot list what ${O} lacks: there is no record yet of when A and B were last the same.`
+        : `If you start ${O} now, you use it until you go back to ${B}.`;
+    const first = fork
+      ? holdsRelease(its())
+        ? null // combining is done after the start
+        : button("Combine them first…", { main: true, off: off || waitsForKeep(s), onPress: () => startCombine() })
+      : s.relation === "unknown"
+        ? button(`Copy ${B} over ${O} first…`, { main: true, off: off || waitsForKeep(s), onPress: () => warn("drop") })
+        : button(`Copy ${B} to ${O} first`, { main: true, off: off || waitsForKeep(s), onPress: () => askCopy() });
+    actions.push(button(`Start the older ${O}`, { off, onPress: () => askRestartInto({ pick: true, older: true }) }), first);
+  } else {
+    title = `${O} loses its own changes`;
+    body = release
+      ? `${O} is copied from ${B} before the release goes in. These are gone from ${O} afterwards.`
+      : s.unfinished === "combine"
+        ? `The combine is given up. The changes of ${O} that were saved for it are gone, and ${O} becomes the same as ${B}.`
+        : `${O} becomes the same as ${B}. These are gone from ${O} afterwards.`;
+    if (!listed.length && !looking && s.unfinished !== "combine") {
+      if (s.relation === "unknown") {
+        body = `${O} becomes the same as ${B}. What only ${O} has is gone afterwards. recab cannot list it: there is no record yet of when A and B were last the same.`;
+      } else if (!off) {
+        title = `${O} has no changes of its own`;
+        body = release ? `${O} is copied from ${B} before the release goes in.` : `${O} becomes the same as ${B}.`;
+      }
+    }
+    command = release
+      ? `recab update ${view.reinstall ? "--reinstall " : ""}--discard-changes --stop-on-stdin-close --json`
+      : "recab copy --discard-changes --machine-events --stop-on-stdin-close";
+    actions.push(
+      button(release ? `Put the release in ${O}` : `Copy ${B} over ${O}`, {
+        main: true,
+        off,
+        onPress: () =>
+          release
+            ? start("recab.update", { discard: true, ...(view.reinstall ? { reinstall: true } : {}) }, "The update did not start")
+            : start("recab.copy", { discard: true }, "The copy did not start"),
+      }),
+    );
+  }
+
+  const rows = listed.map((one) => el("div", { class: "r ch" }, ...changeRow(one, {}).childNodes));
+  if (looking) rows.push(el("div", { class: "r" }, waiting("Looking for changes made by hand…")));
+  if (failed) {
+    rows.push(
+      el(
+        "div",
+        { class: "r" },
+        say(lookProblem()),
+        row(
+          button("Look again", {
+            onPress: () => {
+              startLook();
+              draw();
+            },
+          }),
+          look.state === "failed" ? copyForAgent(() => `${lookProblem()}\n\n${look.said}`) : null,
+        ),
+      ),
+    );
+  }
+
+  // The question's heading takes the focus once, not at every redraw.
+  const heading = el("h1", { tabindex: "-1" }, title);
+  const first = !view.shown;
+  view.shown = true;
+  put(
+    el("div", { class: "hd" }, el("div", {}, heading, el("p", {}, body))),
+    rows.length ? el("section", { class: "panel rows open", "aria-label": starting ? "What you would not have" : "What is lost" }, ...rows) : null,
+    off ? dim("You can choose when the list is complete.") : null,
+    command
+      ? panel("What happens", {}, ...(release ? releaseFacts(view) : [usable()]).map((line) => say(line)), say(["The command: ", el("span", { class: "m" }, `sudo ${command}`)]))
+      : null,
+    el("div", { class: "row foot" }, button("Cancel", { onPress: () => back() }), ...actions),
+  );
+  if (first) heading.focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------- when to copy
+
+// The start this browser has answered for: asked by itself once per start.
+const ANSWERED = "recweb.copy-when-answered";
+const SAME_START = 60;
+
+function answered() {
+  try {
+    const at = Number(localStorage.getItem(ANSWERED));
+    return !data.bootedAt || Math.abs(at - data.bootedAt) < SAME_START;
+  } catch {
+    return true;
+  }
+}
+
+function setAnswered() {
+  try {
+    localStorage.setItem(ANSWERED, String(Math.round(data.bootedAt)));
+  } catch {
+    // This browser keeps nothing: it asks again at the next reading.
+  }
+}
+
+// After the start that made the booted root the default.
+function momentOpens() {
+  const s = status();
+  if (data.going || !mine().length || its().length || s.relation !== "behind" || !s.other_bootable) return false;
+  return momentAsked || (s.startup === "made_default" && !answered());
+}
+
+function drawMoment() {
+  const B = booted();
+  const O = other();
+  if (!moment) moment = (status().copy_when || {}).mode === "days" ? "week" : "last";
+  const choice = (id, title, words) => {
+    const input = el("input", { type: "radio", name: "moment", value: id, onchange: () => (moment = id) });
+    input.checked = moment === id;
+    return el("label", { class: "pick" }, input, el("span", {}, el("strong", {}, title), el("small", {}, words)));
+  };
+  setStatus(`You are using ${B}. It is locked, and ${O} is open.`);
+  put(
+    head(
+      view.asked ? `When should ${O} become the same as ${B}?` : `${B} started`,
+      view.asked ? `${O} is still the system from before.` : `Use it for a while and see if it works. ${O} is still the system from before.`,
+    ),
+    bands(status()),
+    el(
+      "fieldset",
+      { class: "panel picks" },
+      el("legend", {}, `When should ${O} become the same as ${B}?`),
+      choice("now", "Now", "Both are the same right away. The system from before is gone."),
+      choice("week", "After a week", `If you find a problem in the next 7 days, ${O} is still there to go back to.`),
+      choice(
+        "last",
+        "Right before the next change (suggested)",
+        `${O} stays your way back as long as possible, and a new change always starts from the system that works.`,
+      ),
+    ),
+    el(
+      "div",
+      { class: "row foot" },
+      button("Cancel", {
+        onPress: () => {
+          setAnswered();
+          momentAsked = false;
+          back();
+        },
+      }),
+      button("OK", { main: true, onPress: () => answerMoment() }),
+    ),
+  );
+}
+
+async function answerMoment() {
+  if (moment === "now") {
+    setAnswered();
+    momentAsked = false;
+    await askCopy();
+    return;
+  }
+  await afterLooking();
+  try {
+    await change("recab.copy-when", moment === "week" ? { days: 7 } : {});
+  } catch (error) {
+    failure("Your choice was not kept", error);
+    return;
+  }
+  setAnswered();
+  momentAsked = false;
+  view = { kind: "list" };
+  flash(
+    moment === "week" ? `${booted()} is copied to ${other()} after a week.` : `${booted()} is copied to ${other()} right before the next change.`,
+  );
+  readAgain();
+}
+
+// ---------------------------------------------------------------- combine
+
+async function startCombine() {
+  const mineNow = { kind: "combine", plan: null, picks: new Map(), open: new Set() };
+  view = mineNow;
+  draw();
+  window.scrollTo(0, 0);
+  await afterLooking();
+  let answer;
+  try {
+    answer = await askAsAdmin("recab.combine-plan");
+  } catch (error) {
+    // Cancelled while recab was still reading: the answer is not wanted.
+    if (view !== mineNow) return;
+    failure("Combining is not possible", error);
+    return;
+  }
+  if (view !== mineNow || !root.isConnected) return;
+  if (!answer || !answer.into || !answer.from || !Array.isArray(answer.items)) {
+    failure("Combining is not possible", { text: "recab did not say what combining would do. Update the system, then open this page again." });
+    return;
+  }
+  const clashes = new Map((answer.clashes || []).map((clash) => [clash.id, clash]));
+  const seen = new Set();
+  mineNow.plan = answer.items
+    // A clash is in the list once, though each root has its own change.
+    .filter((item) => item.fate !== "clash" || (!seen.has(item.id) && seen.add(item.id)))
+    .map((item) => ({ ...item, clash: clashes.get(item.id) || {} }));
+  draw();
+}
+
+const pickOf = (item) => view.picks.get(item.id) || booted();
+
+// The ids whose side was chosen, by root, as recab.combine takes them.
+function takes() {
+  const chosen = { A: [], B: [] };
+  for (const item of view.plan) if (item.fate === "clash") chosen[pickOf(item)].push(item.id);
+  return chosen;
+}
+
+function combineCommand() {
+  const chosen = takes();
+  const words = ["A", "B"].flatMap((letter) =>
+    chosen[letter].map((id) => `--take ${letter} ${/^[\w@%+=:,./-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`}`),
+  );
+  return ["recab combine", ...words, "--machine-events --stop-on-stdin-close"].join(" ");
+}
+
+function drawCombine() {
+  const B = booted();
+  const O = other();
+  const top = head(`Combine into ${O}`, `${O} becomes a copy of ${B}, and its own changes go back on top. ${B} is not touched.`);
+  const cancel = button("Cancel", { onPress: () => back() });
+  if (!view.plan) {
+    put(
+      top,
+      bands(status()),
+      el("section", { class: "panel" }, waiting("Looking at what goes where…")),
+      el("div", { class: "row foot" }, cancel, button(`Combine into ${O}`, { main: true, off: true })),
+    );
+    return;
+  }
+  const clashes = view.plan.filter((item) => item.fate === "clash");
+  const count = { full: 0, ring: 0 };
+  for (const item of view.plan) {
+    const own = item.fate === "put_back" || (item.fate === "clash" && pickOf(item) !== B);
+    count[own ? "ring" : "full"] += 1;
+  }
+  const where = { copied: `Copied from ${B}`, put_back: `Put back in ${O}`, same: "The same in both" };
+  const rest = ["copied", "put_back", "same"].flatMap((fate) =>
+    view.plan.filter((item) => item.fate === fate).map((item) => changeRow(item, { where: where[fate] })),
+  );
+  const command = el("span", { class: "m" }, `sudo ${combineCommand()}`);
+  put(
+    top,
+    bands(status(), count),
+    clashes.length ? el("section", { class: "panel rows", "aria-label": "Changed in both" }, ...clashes.map((item) => clashRow(item))) : null,
+    rest.length ? el("section", { class: "panel rows", "aria-label": "What goes into the other one" }, ...rest) : null,
+    panel("What happens", {}, say(usable()), say(["The command: ", command])),
+    el("div", { class: "row foot" }, cancel, button(`Combine into ${O}`, { main: true, onPress: () => combine() })),
+  );
+}
+
+// A side of a clash: a plain version or description, or an object with one of
+// those and the lines that differ.
+function sideOf(side) {
+  if (typeof side === "string") return { words: side, lines: [] };
+  const given = side || {};
+  return {
+    words: String(given.version || given.description || ""),
+    lines: (Array.isArray(given.lines) ? given.lines : []).map(String),
+  };
+}
+
+function clashRow(item) {
+  const letters = [booted(), other()];
+  const sides = letters.map((letter) => ({ letter, ...sideOf(item.clash[letter]) }));
+  const name = changeName(item);
+  const lines = sides.flatMap((side) => side.lines.map((line) => [side.letter, line]));
+  const shown = view.open.has(item.id);
+  const choices = el(
+    "fieldset",
+    { class: "keep" },
+    el("legend", {}, "Keep one:", el("span", { class: "vh" }, ` ${name}`)),
+    ...sides.map((side) => {
+      const input = el("input", {
+        type: "radio",
+        name: `keep ${item.id}`,
+        "data-pick": `${item.id} ${side.letter}`,
+        onchange: () => {
+          view.picks.set(item.id, side.letter);
+          draw();
+          for (const node of root.querySelectorAll("[data-pick]")) {
+            if (node.dataset.pick === `${item.id} ${side.letter}`) node.focus({ preventScroll: true });
+          }
+        },
+      });
+      input.checked = pickOf(item) === side.letter;
+      const words = item.by_hand || !side.words ? `from ${side.letter}` : `${side.words} from ${side.letter}`;
+      return el("label", { class: "pick" }, input, el("span", {}, words));
+    }),
+  );
+  return changeRow(item, {
+    what: item.by_hand ? "changed by hand in both" : "changed in both",
+    below: choices,
+    lines: shown ? lines : null,
+    toggle: lines.length
+      ? {
+          label: shown ? "Hide" : "Compare",
+          go: () => {
+            if (!view.open.delete(item.id)) view.open.add(item.id);
+            draw();
+          },
+        }
+      : null,
+  });
+}
+
+async function combine() {
+  const chosen = takes();
+  // The programs a combine may fail to put back: its page offers to leave them out.
+  const programs = view.plan
+    .filter((item) => item.kind === "package" && item.fate !== "copied" && item.fate !== "same")
+    .map((item) => ({ id: item.id, name: item.name }));
+  try {
+    sessionStorage.setItem("recweb.combined", JSON.stringify(programs));
+  } catch {
+    // Without it "Finish combining" is still there.
+  }
+  const args = {};
+  if (chosen.A.length) args.take_a = chosen.A;
+  if (chosen.B.length) args.take_b = chosen.B;
+  await start("recab.combine", args, "Combining did not start");
+}
+
+async function askFinishCombine() {
+  const B = booted();
+  const O = other();
+  question(
+    before({
+      title: `Finish combining into ${O}?`,
+      happens: [`The saved changes of ${O} go back on top of the copy of ${B}.`, usable(), `${B} is not touched.`, await adminLine()],
+      command: "recab combine --machine-events --stop-on-stdin-close",
+      go: "Finish combining",
+      onGo: () => start("recab.combine", {}, "Combining did not start"),
+      onCancel: back,
+    }),
+  );
+}
+
+// ---------------------------------------------------------------- the other changes
+
+// Start a change that has a page of its own, and go there.
+async function start(op, args, title) {
+  await afterLooking();
+  try {
+    const answer = await change(op, args);
+    if (answer && answer.run) go(`/run/${answer.run}`);
+  } catch (error) {
+    failure(title, error);
+  }
+}
+
+// What recab refused or could not do: the reason in this page's own words, its
+// own words under Output, and what helps.
+function failure(title, error, offers = []) {
+  if (error && error.kind === "cancelled") {
+    flash("The administrator password was not given. Nothing was changed.");
+    draw();
+    return;
+  }
+  const said = refusalText(error) || "recab stopped without saying why.";
+  const command = error && error.command ? String(error.command) : "";
+  const hidden = namesCommand(said);
+  const words = cap(withoutCommands(said)) || "recab did not go on.";
+  question(
+    head(title),
+    panel(
+      "What recab said",
+      { tone: "wrong" },
+      say(hidden ? `${words} All of it is under Output.` : words),
+      row(copyForAgent(() => [title, said, command].filter(Boolean).join("\n\n")), ...offers, button("Back", { onPress: () => readBack() })),
+    ),
+    hidden ? el("h2", {}, "Output") : null,
+    hidden
+      ? el(
+          "pre",
+          { class: "code", tabindex: "0", "aria-label": "Output" },
+          ...[command && `$ ${command}`, ...said.split("\n")].filter(Boolean).map((line) => el("span", { class: "ln" }, line)),
+        )
+      : null,
+  );
+}
+
+function readBack() {
+  view = { kind: "list" };
+  if (location.hash.includes("?")) go("/roots");
+  else readAgain();
+}
+
+async function askCopy() {
+  const s = status();
+  const B = booted();
+  const O = other();
+  const happens = [`${O} becomes the same as ${B}.`];
+  if (mine().length && s.other_bootable) happens.push(`The system from before, which ${O} is now, is gone.`);
+  if (!s.by_hand_checked && s.other_bootable) {
+    happens.push(`If ${O} has changes that ${B} does not have, nothing is written, and the next page asks what to do with them.`);
+  }
+  happens.push(usable(), await adminLine());
+  question(
+    before({
+      title: `Copy ${B} to ${O}?`,
+      happens,
+      command: "recab copy --machine-events --stop-on-stdin-close",
+      go: `Copy ${B} to ${O}`,
+      onGo: () => start("recab.copy", {}, "The copy did not start"),
+      onCancel: back,
+    }),
+  );
+}
+
+async function askKeep() {
+  const s = status();
+  const B = booted();
+  const O = other();
+  const units = Array.isArray(s.new_failures) ? s.new_failures : [];
+  const happens = [`Every start uses ${B} from now on.`];
+  if (s.startup === "held_back" && units.length) happens.push(`Keeping ${B} does not repair what did not start: ${names(units.map(serviceName))}.`);
+  if (s.startup === "starting") happens.push(`${B} has not finished starting. It is kept whatever its start still shows.`);
+  happens.push(`${O} can be written again: a copy, a release and changes for everyone wait for this.`, await adminLine());
+  question(
+    before({
+      title: `Keep ${B}?`,
+      happens,
+      command: "recab keep --json",
+      go: `Keep ${B}`,
+      onGo: () => keep(),
+      onCancel: back,
+    }),
+  );
+}
+
+async function keep() {
+  await afterLooking();
+  try {
+    await change("recab.keep");
+  } catch (error) {
+    failure(`${booted()} was not kept`, error);
+    return;
+  }
+  // Kept: now the moment to copy is chosen.
+  momentAsked = true;
+  moment = "";
+  flash(`${booted()} is kept.`);
+  readBack();
+}
+
+async function doNotStart() {
+  await afterLooking();
+  try {
+    await change("recab.boot-other", { cancel: true });
+  } catch (error) {
+    failure("It stopped", error);
+    return;
+  }
+  flash(`${other()} is not used at the next start.`);
+  readAgain();
+}
+
+// The page before a restart into the other root. `pick`: it is picked for one
+// start first; without, it is what starts next anyway. Nothing is picked
+// before the person presses Restart there.
+async function askRestartInto({ pick, older = false, unchecked = false }) {
+  const s = status();
+  const O = other();
+  const flags = `${unchecked ? "--unchecked " : ""}${older ? "--older " : ""}`;
+  const problems = eachWithoutCommands(s.other_problems);
+  question(
+    await askRestart(
+      {
+        status: { ...s, next_boot_once: pick ? O : s.next_boot_once },
+        title: `Restart into ${O}?`,
+        note: [
+          unchecked ? `${O} is started although its checks found a problem${problems.length ? `: ${problems.join(" ")}` : "."}` : "",
+          pick || startsNext(s) === O ? goesBackByItself(O, booted()) : "",
+        ],
+        command: pick ? `recab boot-other ${flags}--json && sudo reboot` : "reboot",
+        go: older ? `Start the older ${O}` : `Restart into ${O}`,
+      },
+      { onGo: () => restartInto({ pick, older, unchecked }), onCancel: back },
+    ),
+  );
+}
+
+async function restartInto({ pick, older, unchecked }) {
+  const O = other();
+  if (pick) {
+    await afterLooking();
+    try {
+      await change("recab.boot-other", { ...(older ? { older: true } : {}), ...(unchecked ? { unchecked: true } : {}) });
+    } catch (error) {
+      const offers = [];
+      if (refusedForHealth(error && error.code, refusalText(error))) {
+        offers.push(
+          button("Start it anyway…", { onPress: () => askRestartInto({ pick, older, unchecked: true }) }),
+          button(`Copy ${booted()} to ${O}…`, { onPress: () => warn("drop") }),
+        );
+      }
+      failure(Number(error && error.code) === 20 ? `${O} cannot be picked from here` : `${O} was not started`, error, offers);
+      return;
+    }
+  }
+  await restartNow(question, () => readBack());
+}
+
+// ---------------------------------------------------------------- the release
+
+function updates() {
+  const s = status();
+  const O = other();
+  const card = releaseCard(data.known, {
+    go: `Put release %1 into ${O}`,
+    reinstall: true,
+    off: waitsForKeep(s) || Boolean(data.going),
+    installedHere: installedInOther(),
+    onGo: (version, { reinstall }) => askRelease(version, { reinstall }),
+  });
+  if (data.known || !data.knownProblem) return card;
+  return stack(card, dim(`What the automatic check found could not be read: ${data.knownProblem.text}`));
+}
+
+// The newer release is in the other root already: what to say instead of
+// offering to install it again.
+function installedInOther() {
+  const { state } = releaseState(data.known);
+  if (state.kind !== "available") return null;
+  const there = its().some((one) => one.kind === "release" && one.to === state.version);
+  return there ? { version: state.version, note: `Release ${state.version} is already in ${other()}.` } : null;
+}
+
+// What installing a release does, for the pages before it.
+function releaseFacts({ version = "", reinstall = false }) {
+  const { state } = releaseState(data.known);
+  const known = !reinstall && version && state.version === version;
+  const shown = version ? `Release ${version}` : reinstall ? "The release this computer runs" : "The newest release";
+  const facts = [];
+  if (reinstall) facts.push(`${shown} is downloaded, checked and installed again.`);
+  else if (known && state.unfinished.length > 0) {
+    facts.push(`The system itself is release ${version} already. ${unfinishedWords(state.unfinished)} What is missing is downloaded and checked.`);
+  } else facts.push(`${shown} is downloaded${known && state.downloadBytes > 0 ? ` (${bytes(state.downloadBytes)})` : ""} and checked.`);
+  facts.push(
+    "Your settings are saved first, so they can be brought back.",
+    `${other()} is copied from ${booted()}, and the release goes into it. ${booted()} is not changed.`,
+    usable(),
+    `${other()} is used at the next start, once. ${goesBackByItself(other(), booted())}`,
+  );
+  return facts;
+}
+
+async function askRelease(version, { reinstall = false } = {}) {
+  const s = status();
+  // A release is written over the other root: what only it has is said first.
+  if (its().length || s.relation === "unknown") {
+    warn("release", { version, reinstall });
+    return;
+  }
+  const O = other();
+  const happens = releaseFacts({ version, reinstall });
+  if (mine().length) happens.push(`The system from before, which ${O} is now, is gone.`);
+  if (!s.by_hand_checked) {
+    happens.push(`If ${O} has changes that ${booted()} does not have, nothing is written, and the next page asks what to do with them.`);
+  }
+  happens.push(await adminLine());
+  const shown = version ? `release ${version}` : reinstall ? "the release" : "the newest release";
+  question(
+    before({
+      title: reinstall ? `Reinstall ${shown} in ${O}?` : `Put ${shown} in ${O}?`,
+      happens,
+      command: `recab update ${reinstall ? "--reinstall " : ""}--stop-on-stdin-close --json`,
+      go: reinstall ? "Reinstall it" : `Put the release in ${O}`,
+      onGo: () => start("recab.update", reinstall ? { reinstall: true } : {}, "The update did not start"),
+      onCancel: back,
+    }),
+  );
+}
+
+// ---------------------------------------------------------------- the settings
 
 function etcRelative(path) {
   let relative = String(path || "");
@@ -65,856 +1100,230 @@ function etcRelative(path) {
   return relative.replace(/^\/+/, "");
 }
 
-// What a command answered in words: its text, or nothing.
-function wordsOf(answer) {
-  if (typeof answer === "string") return answer.trim();
-  if (answer && typeof answer === "object" && typeof answer.text === "string") return answer.text.trim();
-  return "";
+// What a setting is about, for the few a person knows by another name.
+const KNOWN_SETTINGS = [
+  ["ssh/", "Remote login"],
+  ["NetworkManager/conf.d/wifi", "Wi-Fi"],
+  ["NetworkManager/", "Network"],
+  ["locale.conf", "Language"],
+  ["vconsole.conf", "Keyboard"],
+  ["localtime", "Time zone"],
+  ["hostname", "Computer name"],
+];
+
+function settingName(relative) {
+  const known = KNOWN_SETTINGS.find(([start]) => relative.startsWith(start));
+  return known ? known[1] : relative.split("/").pop();
 }
 
-// recab's refusals, told apart by its words as client.cpp does.
-const CHANGED = "changed after recab or Recipe last wrote it";
+function hiddenSettings() {
+  const entries = data.hidden && Array.isArray(data.hidden.entries) ? data.hidden.entries : [];
+  return entries.filter((entry) => entry && entry.path);
+}
 
-// A failure to show instead of the page: the reason, the command, its offers.
-function refusal(title, error, offers = [], panelTitle = "It stopped") {
-  const text = refusalText(error) || "It stopped without saying why.";
-  const command = error && error.command ? String(error.command) : "";
-  return stack(
-    head(title),
-    panel(
-      panelTitle,
-      { tone: "wrong" },
-      say(text),
-      command ? say(`The command: ${command}`) : null,
-      el(
-        "div",
-        { class: "row" },
-        copyForAgent(() => [text, command].filter(Boolean).join("\n\n")),
-        ...offers,
-        button("Back", { onPress: () => show() }),
-      ),
-    ),
+function settingsPanel(label, rows, empty) {
+  return el(
+    "section",
+    { class: "panel rows", "aria-label": label },
+    ...(rows.length
+      ? rows.map(({ name, words, button: press }) =>
+          el("div", { class: "r need" }, el("div", {}, el("strong", {}, name), el("small", {}, words)), el("span", { class: "end" }, press)),
+        )
+      : [el("div", { class: "r" }, el("span", {}, empty))]),
   );
-}
-
-// What a change said when it went well, before going back to the roots.
-function succeeded(title, lines) {
-  replacePage(
-    stack(
-      head(title),
-      panel(
-        "Done",
-        { tone: "ready" },
-        ...lines.filter(Boolean).map((line) => say(line)),
-        el("div", { class: "row" }, button("Back", { onPress: () => readAgain() })),
-      ),
-    ),
-  );
-}
-
-function rootCard(letter, booted, lines) {
-  const card = panel(
-    `Root ${letter}`,
-    { tone: booted ? "on" : "plain" },
-    el("p", {}, el("strong", {}, booted ? "Booted — locked" : "Other — unlocked")),
-    ...lines.map((line) => say(line)),
-  );
-  card.classList.add("root");
-  return card;
-}
-
-// ---------------------------------------------------------------- what happened last
-
-// The newest copy or update decides what is told of the past: a refusal of
-// recab (exit 21) with its way on, and the settings an update's `hidden_settings`
-// named. Both are read from the runs' folders, so they are the same after
-// "Read again", after another page and after a reload.
-async function readPast(into, bootedAt) {
-  const listed = await quiet(runs());
-  if (!Array.isArray(listed)) return;
-  const newest = listed.find((one) => one.op === "recab.copy" || one.op === "recab.update");
-  if (newest && newest.end && Number(newest.end.code) !== 0) {
-    const seen = await whatRunSaid(newest.id);
-    into.last = {
-      run: newest,
-      failed: seen.events.filter((event) => event.event === "failed").pop() || null,
-      said: seen.text.filter((line) => String(line).includes("recab:")).pop() || "",
-      output: seen.text,
-    };
-  }
-  // The settings of the update that ran since this start: a restart has put
-  // them to use.
-  const update = listed.find((one) => one.op === "recab.update" && one.end && Number(one.end.code) === 0);
-  if (update && (!bootedAt || update.end.ended >= bootedAt)) {
-    const seen = await whatRunSaid(update.id);
-    const hidden = seen.events.filter((event) => event.event === "hidden_settings").pop();
-    if (hidden) into.hidden = hidden;
-  }
-}
-
-// The refusal or failure to show, only while what it is about is still so.
-function lastWords() {
-  const s = data.status;
-  const last = data.last;
-  if (!last) return null;
-  const code = Number(last.run.end.code);
-  const failed = last.failed || {};
-  const said = String(last.said || "").replace(/^recab: (\[[^\]]*\] )?/, "").trim();
-  const text = failed.error || said || "recab stopped without saying why.";
-  const update = last.run.op === "recab.update";
-  const stopped = code === 23 || failed.class === "stopped";
-  if (!stopped && code === 21) {
-    // recab sets `other_changed` only from its record, so the refusal's own
-    // words count as well (the Qt app goes by them too).
-    if (text.includes(CHANGED) || s.other_changed) return { text, kind: "changed", update, last };
-    if (text.includes("recab keep") || waitsForKeep(s)) return { text, kind: "keep", update, last };
-    return null;
-  }
-  // What an update says is on its own page; a copy that did not finish left the
-  // other root unfinished until the next one does.
-  if (update || s.other_bootable !== false) return null;
-  return { text, kind: stopped ? "stopped" : "failed", update, last };
-}
-
-function copyResult(words) {
-  const s = data.status;
-  const offers = [];
-  if (words.kind === "changed") {
-    offers.push(
-      button("Discard the changes", {
-        main: true,
-        onPress: () =>
-          words.update
-            ? askRelease(updateVersion(words.last.run), {
-                reinstall: Boolean(words.last.run.args && words.last.run.args.reinstall),
-                discard: true,
-              })
-            : askCopy({ discard: true }),
-      }),
-    );
-  }
-  if (words.kind === "keep") offers.push(button("Keep this root", { main: true, onPress: () => askKeep() }));
-  const stopped = words.kind === "stopped";
-  const title = words.update ? "The update stopped" : stopped ? "The copy was stopped" : "The copy stopped";
-  const output = [words.text, ...words.last.output.filter((line) => !String(line).includes(words.text))];
-  return panel(
-    title,
-    { tone: stopped ? "plain" : "wrong" },
-    say(stopped ? `Root ${s.other} was not finished. The next copy overwrites it.` : words.text),
-    el("div", { class: "row" }, copyForAgent(() => output.join("\n")), ...offers),
-  );
-}
-
-// The release a refused update was about.
-function updateVersion(run) {
-  const { state } = releaseState(data.known);
-  if (run.args && run.args.reinstall) return state.installedVersion || "";
-  return state.version || "";
-}
-
-// ---------------------------------------------------------------- drawing
-
-function replacePage(element) {
-  root.replaceChildren(element);
-}
-
-function show() {
-  if (!data.status) {
-    showProblem();
-    return;
-  }
-  root.replaceChildren(...sections().filter(Boolean));
-}
-
-function showProblem() {
-  const error = data.problem || { kind: "failed", text: "The two roots could not be read." };
-  const children = [head("The two roots could not be read")];
-  if (data.permission) {
-    children.push(
-      say("recab could not read the boot entries without administrator access. Turn on administrator access in the top bar, then read again."),
-    );
-  }
-  children.push(problem(error, () => readAgain()));
-  root.replaceChildren(...children);
-}
-
-function sections() {
-  const s = data.status;
-  const parts = [head("The two roots")];
-  const words = lastWords();
-  if (words) parts.push(copyResult(words));
-  if (s.settings_set_aside && s.settings_set_aside.fstab) parts.push(fstabNotice());
-  parts.push(...startupNotice());
-  parts.push(...cards());
-  parts.push(...otherSection());
-  parts.push(actions());
-  parts.push(el("h2", {}, "Updates"), updates());
-  parts.push(...settings());
-  return parts;
-}
-
-function fstabNotice() {
-  const aside = data.status.settings_set_aside;
-  return panel(
-    "Your change to /etc/fstab was set aside",
-    { tone: "open" },
-    say(
-      `Your change to /etc/fstab was set aside ${aside.this_boot ? "at this boot" : "at an earlier boot"}: ${aside.fstab}. ` +
-        "On an A/B system, mounts are part of the root. Put the line into /run/recab/other/etc/fstab and start " +
-        "that root ('recab boot-other').",
-    ),
-    say(`The set-aside file: ${aside.fstab}`),
-    say("Where the line goes: /run/recab/other/etc/fstab"),
-  );
-}
-
-function startupNotice() {
-  const s = data.status;
-  const heldBack = s.startup === "held_back";
-  if (!heldBack && !notDefault(s)) return [];
-  const back = !s.boot_default || s.boot_default === s.booted ? s.other : s.boot_default;
-  const lines = [];
-  let title = `Root ${s.booted} is not the boot default`;
-  if (heldBack) {
-    setStatus(`Root ${s.booted} is running and not kept`);
-    title = `Root ${s.booted} is held back`;
-    lines.push(
-      s.new_failures && s.new_failures.length
-        ? `Root ${s.booted} finished starting, but these failed, which worked on root ${back}: ${s.new_failures.join(", ")}.`
-        : `Root ${s.booted} finished starting, but a service failed that worked on root ${back}.`,
-    );
-    lines.push(`It stays running but is not kept: the next start goes back to root ${back}, unless you choose to keep it.`);
-  } else if (s.startup === "starting") {
-    title = `Root ${s.booted} is still starting`;
-    lines.push(
-      `When it finishes starting with no service failing that worked on root ${back}, it becomes the boot ` +
-        `default on its own. If it does not finish starting, the computer starts root ${back} again on its ` +
-        "own. You can keep it now instead of waiting.",
-    );
-  } else {
-    lines.push(
-      !s.boot_default
-        ? "The boot default names neither root."
-        : `The next start goes back to root ${s.boot_default}, unless you choose to keep root ${s.booted}.`,
-    );
-  }
-  if (waitsForKeep(s)) {
-    lines.push(
-      `Making the other root a copy, installing an update and Recipe's system changes wait until root ${s.booted} is kept.`,
-    );
-  }
-  return [
-    panel(
-      title,
-      { tone: "open" },
-      ...lines.map((line) => say(line)),
-      el(
-        "div",
-        { class: "row" },
-        button("Keep this root", { main: true, onPress: () => askKeep() }),
-        button("Open its log", { onPress: () => go("/logs") }),
-        copyForAgent(() => lines.join("\n")),
-      ),
-    ),
-  ];
-}
-
-function cards() {
-  const s = data.status;
-  const booted = [];
-  const other = [];
-  const starts = startsNext(s);
-  if (s.startup === "starting") booted.push("Still starting: it is not the boot default yet.");
-  else if (s.startup === "held_back")
-    booted.push(
-      s.new_failures && s.new_failures.length
-        ? `Held back: these failed: ${s.new_failures.join(", ")}.`
-        : "Held back: a service failed that worked on the default root.",
-    );
-  else if (s.startup === "restarting") booted.push("Did not finish starting: the computer restarts into the boot default.");
-  else if (s.startup === "inconclusive") booted.push("It could not be told whether it finished starting.");
-  if (notDefault(s) && s.startup !== "held_back" && s.startup !== "starting") booted.push("Not the boot default.");
-  if (starts === s.booted) booted.push(s.next_boot_once ? "Starts at the next boot, once." : "Starts at the next boot.");
-  if (starts === s.other) other.push(s.next_boot_once ? "Starts at the next boot, once." : "Starts at the next boot.");
-  other.push(s.other_mount ? ["Mounted at ", el("span", { class: "m" }, s.other_mount), "."] : "Not mounted.");
-  if (s.other_bootable === false) other.push("It cannot be started: a copy into it did not finish.");
-  else if (otherUnhealthy(s)) other.push("It should not be started: its checks found a problem.");
-  if (s.other_holds === "copy") other.push("Holds a copy of the booted root.");
-  else if (s.other_holds === "update")
-    other.push(
-      Number(s.other_serial || 0) > 0
-        ? `Holds an update (release serial ${s.other_serial}) that has not run yet.`
-        : "Holds an update that has not run yet.",
-    );
-  else if (s.other_holds === "previous") other.push("Holds the previous system: the one that ran before this one.");
-  if (s.other_holds && s.other_recorded) other.push(`Recorded ${whenText(s.other_recorded)}.`);
-  if (s.other_changed) other.push("Changed by hand since recab or Recipe last wrote it.");
-  if (s.other_writing && s.other_writing.since) {
-    other.push(
-      `A Recipe write into it began ${whenText(s.other_writing.since)} and is not recorded as finished: it ` +
-        "is still running, or it was interrupted. What it wrote stays; making it a copy overwrites it.",
-    );
-    if (s.other_writing.by) other.push(`The write: ${s.other_writing.by}`);
-  }
-  const two = el("div", { class: "two" }, rootCard(s.booted, true, booted), rootCard(s.other, false, other));
-  return [two, starts ? null : dim("Neither root is the boot default.")];
-}
-
-function otherSection() {
-  const s = data.status;
-  const parts = [];
-  if (otherUnhealthy(s)) {
-    parts.push(el("strong", {}, `Root ${s.other} should not be started`));
-    const problems = Array.isArray(s.other_problems) ? s.other_problems : [];
-    if (!problems.length) parts.push(say("Its checks at this boot found a problem."));
-    for (const issue of problems) parts.push(say(issue));
-    parts.push(
-      el(
-        "div",
-        { class: "row" },
-        el(
-          "span",
-          {},
-          waitsForKeep(s)
-            ? `Making root ${s.other} a copy of root ${s.booted} fixes this, once root ${s.booted} is kept.`
-            : `Making root ${s.other} a copy of root ${s.booted} fixes this.`,
-        ),
-        button(`Make root ${s.other} a copy`, { off: waitsForKeep(s), onPress: () => askCopy() }),
-      ),
-    );
-  }
-  for (const note of Array.isArray(s.other_notes) ? s.other_notes : []) parts.push(dim(`Root ${s.other}: ${note}`));
-  return parts;
-}
-
-function actions() {
-  const s = data.status;
-  const waits = waitsForKeep(s);
-  const once = Boolean(s.next_boot_once);
-  const startable = once || (s.other_bootable === true && !otherUnhealthy(s));
-  const rows = [button("Make the other root a copy of the booted root", { off: waits, onPress: () => askCopy() })];
-  if (waits) rows.push(dim(`Root ${s.booted} is not kept yet: the copy waits until you keep root ${s.booted} (above).`));
-  rows.push(
-    button(once ? "Do not start the other root at the next boot" : "Start the other root at the next boot", {
-      off: !startable || (!once && startsNext(s) === s.other),
-      onPress: () => (once ? doNotStartOther() : pickOther(false)),
-    }),
-  );
-  if (!startable) {
-    rows.push(
-      dim(
-        s.other_bootable === false
-          ? `Root ${s.other} cannot be started: a copy into it did not finish. Make it a copy of the booted root first.`
-          : `Root ${s.other} should not be started: its checks found the problems listed above. Make it a copy of the booted root first, or pick it anyway.`,
-      ),
-    );
-  }
-  if (!once && s.other_bootable === true && otherUnhealthy(s)) {
-    rows.push(button("Pick anyway", { onPress: () => askPickAnyway() }));
-  }
-  rows.push(button("Restart now", { onPress: () => askRestartQuestion() }));
-  return el("div", { class: "col" }, ...rows);
-}
-
-// What the system runs, for the words about saved settings: the check's own
-// answer first, as the app does, then the release file.
-function releaseWords() {
-  const { state, installed } = releaseState(data.known);
-  return {
-    version: state.installedVersion || (installed ? installed.version : ""),
-    serial: state.installedSerial || (installed ? installed.serial : 0),
-  };
-}
-
-// The newer release is in the other root already: what to say instead of
-// offering to install it again.
-function installedInOther() {
-  const s = data.status;
-  const { state } = releaseState(data.known);
-  if (state.kind !== "available" || s.other_holds !== "update") return null;
-  if (Number(s.other_serial || 0) !== state.serial) return null;
-  const starts = s.next_boot_once === s.other || (!s.next_boot_once && s.boot_default === s.other);
-  return {
-    version: state.version,
-    note: starts
-      ? `Release ${state.version} is already in root ${s.other}. The next start uses it.`
-      : `Release ${state.version} is already in root ${s.other}. It was not picked for the next boot: pick it above, or choose it in the boot menu.`,
-  };
-}
-
-function updates() {
-  const parts = [
-    releaseCard(data.known, {
-      go: "Install %1 into the other root",
-      reinstall: true,
-      installedHere: installedInOther(),
-      onGo: (version, { reinstall }) => askRelease(version, { reinstall }),
-    }),
-  ];
-  if (!data.known && data.knownProblem) {
-    parts.push(dim(`What the automatic check found could not be read: ${data.knownProblem.text}`));
-  }
-  return stack(...parts);
 }
 
 function settings() {
-  const s = data.status;
-  const release = releaseWords();
-  const parts = [el("h2", {}, "Settings in /etc")];
-  if (s.settings === "shared") parts.push(say(["Shared by both roots. They are stored in ", el("span", { class: "m" }, "/var/lib/recab/etc/upper"), "."]));
-  else if (s.settings === "temporary")
-    parts.push(
-      say(
-        "Temporary: this boot started with the settings the root ships. Changes are lost at restart." +
-          (s.settings_reason ? ` ${s.settings_reason}` : ""),
-      ),
-    );
-  else if (s.settings === "locked")
-    parts.push(say(s.settings_reason ? `Locked: ${s.settings_reason}` : "Locked: they cannot be changed at this boot."));
-  else parts.push(say("This boot did not say how they are kept."));
+  const s = status();
+  const { state, installed } = releaseState(data.known);
+  const runs = {
+    version: state.installedVersion || (installed ? installed.version : ""),
+    serial: state.installedSerial || (installed ? installed.serial : 0),
+  };
+  const later = "Happens at the next start";
+  const requests = (Array.isArray(s.settings_requests) ? s.settings_requests : []).map(String);
+  const shown = new Set();
+  // The button of a row, or null once its request waits for the next start.
+  const press = (request, words, name, onPress) => {
+    if (requests.includes(request)) {
+      shown.add(request);
+      return null;
+    }
+    const node = button(words, { off: Boolean(data.going), onPress });
+    node.setAttribute("aria-label", `${words}: ${name}`);
+    return node;
+  };
 
+  const saved = [];
+  for (const point of Array.isArray(s.settings_save_points) ? s.settings_save_points : []) {
+    const date = whenText(point.saved_at);
+    const one = press(`restore ${point.name}`, "Bring back", `Saved by you, ${date}`, () => askRestore(point.name, date));
+    saved.push({ name: "Saved by you", words: one ? date : later, button: one });
+  }
+  (Array.isArray(s.settings_saved) ? s.settings_saved : []).forEach((one, index) => {
+    const serial = Number(one.serial || 0);
+    const release = serial > 0 && serial === Number(runs.serial) && runs.version ? `release ${runs.version}` : `release serial ${serial}`;
+    const name = index === 0 ? "Before the last release" : `Before ${release}`;
+    const node = press(`restore ${one.name}`, "Bring back", name, () => askRestore(one.name, `${release} was installed`));
+    saved.push({ name, words: node ? `Saved before ${release} was installed` : later, button: node });
+  });
+
+  const changed = hiddenSettings().map((entry) => {
+    const relative = etcRelative(entry.path);
+    const name = settingName(relative);
+    const node = press(`reset ${relative}`, "Use the original", name, () => askReset(entry.path, relative));
+    const how =
+      entry.kind === "whiteout" ? " (you removed it)" : entry.kind === "opaque" ? " (your folder hides the files in it)" : "";
+    return { name, words: node ? `${relative}${how}` : later, button: node };
+  });
+
+  const notes = [];
+  const reason = withoutCommands(s.settings_reason);
+  if (s.settings === "temporary") {
+    notes.push(`This start uses the settings the system ships. Changes made now are lost at the next start.${reason ? ` ${reason}` : ""}`);
+  } else if (s.settings === "locked") {
+    notes.push(
+      `The settings are locked at this start${reason ? `: ${reason}` : ""}. The accounts you made are not here. Restart; if they stay locked, ask your agent.`,
+    );
+  } else if (!s.settings) notes.push("This start did not say how the settings are kept.");
   const aside = s.settings_set_aside;
-  if (aside && Array.isArray(aside.paths)) {
-    const others = aside.paths.filter((path) => path !== "fstab").map((path) => `/etc/${etcRelative(path)}`);
-    if (others.length) {
-      parts.push(
-        say(
-          `Set aside ${aside.this_boot ? "at this boot" : "at an earlier boot"}, because they belong to the root: ` +
-            `${others.join(", ")}. They are in ${aside.folder}.`,
-        ),
-      );
-    }
-  }
-  const requests = Array.isArray(s.settings_requests) ? s.settings_requests : [];
-  for (const request of requests) {
-    const line = String(request);
-    if (line.startsWith("reset ")) {
-      parts.push(say(`At the next restart: your change to /etc/${line.slice(6)} is taken away.`));
-    } else if (line.startsWith("restore ")) {
-      const name = line.slice(8);
-      let words = name;
-      for (const saved of Array.isArray(s.settings_saved) ? s.settings_saved : []) {
-        if (saved.name === name) words = savedBefore(saved, release);
-      }
-      parts.push(say(`At the next restart: the settings saved before ${words} are put back.`));
-    } else {
-      parts.push(say(`At the next restart: ${line}`));
-    }
-  }
-
-  // The settings that hide files the release just installed ships: known from
-  // the last update run, which recab said them in (`hidden_settings`).
-  const hidden = data.hidden;
-  const entries = hidden && Array.isArray(hidden.entries) ? hidden.entries.filter((entry) => entry && entry.path) : [];
-  if (entries.length) {
-    parts.push(say(`Your settings hide files release ${hidden.version} ships:`));
-    for (const entry of entries) {
-      const words =
-        entry.kind === "whiteout"
-          ? `${entry.path}: you removed it; the release ships it.`
-          : entry.kind === "opaque"
-            ? `${entry.path}: your folder hides every file the release ships in it.`
-            : `${entry.path}: your version hides the one the release ships.`;
-      parts.push(
-        el(
-          "div",
-          { class: "row" },
-          el("span", {}, words),
-          requests.includes(`reset ${etcRelative(entry.path)}`)
-            ? null
-            : button("Reset setting", { onPress: () => askReset(entry.path) }),
-        ),
-      );
-    }
-  }
-
-  for (const saved of Array.isArray(s.settings_saved) ? s.settings_saved : []) {
-    const words = savedBefore(saved, release);
-    parts.push(
-      el(
-        "div",
-        { class: "row" },
-        el("span", {}, saved.path ? `Saved before ${words} was installed: ${saved.path}` : `Saved before ${words} was installed.`),
-        requests.includes(`restore ${saved.name}`)
-          ? null
-          : button(`Restore settings saved before ${words}`, { onPress: () => askRestore(saved.name, words, saved.path) }),
-      ),
+  const others = aside && Array.isArray(aside.paths) ? aside.paths.filter((path) => path !== "fstab").map((path) => `/etc/${etcRelative(path)}`) : [];
+  if (others.length) {
+    notes.push(
+      `Set aside ${aside.this_boot ? "at this start" : "at an earlier start"}, because A and B each have their own: ${others.join(", ")}. They are in ${aside.folder}.`,
     );
   }
-  return parts;
-}
-
-// ---------------------------------------------------------------- the changes
-
-// What a change does to the other root, when it was set by hand or holds the
-// previous system: told before every write into it.
-function otherRootFacts() {
-  const s = data.status;
-  const other = s.other;
-  const facts = [];
-  if (s.other_holds === "previous") {
-    facts.push(`Root ${other} holds the previous system. After this there is no previous system to start.`);
-  }
-  if (s.other_changed) {
-    facts.push(
-      `Root ${other} was changed by hand after recab or Recipe last wrote it. recab stops before it ` +
-        "overwrites those changes, and this page then asks whether to discard them.",
+  for (const request of requests.filter((one) => !shown.has(one))) {
+    notes.push(
+      request.startsWith("reset ") ? `At the next start your change to /etc/${request.slice(6)} is taken away.` : `At the next start: ${request}`,
     );
   }
-  return facts;
-}
 
-async function askCopy({ discard = false } = {}) {
-  const s = data.status;
-  const other = s.other;
-  const booted = s.booted;
-  const happens = [];
-  if (discard) {
-    happens.push(`Root ${other} was changed after recab or Recipe last wrote it. Those changes are lost. 'recab compare' lists them.`);
-    happens.push(`Root ${other} is overwritten with a fresh copy of root ${booted}.`);
-    if (s.other_holds === "previous") {
-      happens.push(`Root ${other} holds the previous system. After this there is no previous system to start.`);
-    }
-  } else {
-    happens.push(
-      `Root ${other} is overwritten with a fresh copy of root ${booted}. Changes made there by hand are lost.`,
-      `Programs waiting only in root ${other} are written into it again at the next system change Recipe makes.`,
-    );
-    happens.push(...otherRootFacts());
-  }
-  happens.push(`Root ${other} cannot be started until the copy has finished.`);
-  happens.push(`Root ${booted} is not changed.`);
-  happens.push(await adminLine());
-  replacePage(
-    before({
-      title: discard ? `Discard the changes made to root ${other} by hand?` : `Make root ${other} a copy of root ${booted}?`,
-      happens,
-      command: discard
-        ? "recab copy --discard-changes --machine-events --stop-on-stdin-close"
-        : "recab copy --machine-events --stop-on-stdin-close",
-      go: discard ? `Discard the changes and overwrite root ${other}` : `Overwrite root ${other}`,
-      onGo: () => copy(discard),
-      onCancel: () => show(),
-    }),
-  );
-}
-
-async function copy(discard) {
-  try {
-    const answer = await change("recab.copy", discard ? { discard: true } : {});
-    if (answer && answer.run) go(`/run/${answer.run}`);
-  } catch (error) {
-    replacePage(refusal("The copy did not start", error));
-  }
-}
-
-async function askKeep() {
-  const s = data.status;
-  const booted = s.booted;
-  const other = s.other;
-  const happens = [`Root ${booted} becomes the boot default now: it starts at every boot from now on.`];
-  if (s.startup === "held_back" && s.new_failures && s.new_failures.length) {
-    happens.push(
-      `These failed at this start and worked on root ${other}: ${s.new_failures.join(", ")}. Keeping root ` +
-        `${booted} does not repair them.`,
-    );
-  } else if (s.startup === "starting") {
-    happens.push(`Root ${booted} has not finished starting. It is kept whatever its start shows.`);
-  }
-  happens.push(`Root ${other} becomes the previous system. Making the other root a copy or installing an update overwrites it.`);
-  happens.push("Making the other root a copy, installing an update and Recipe's system changes can run again.");
-  happens.push(await adminLine());
-  replacePage(
-    before({
-      title: `Keep root ${booted}?`,
-      happens,
-      command: "recab keep --json",
-      go: `Keep root ${booted}`,
-      onGo: () => keep(booted),
-      onCancel: () => show(),
-    }),
-  );
-}
-
-async function keep(booted) {
-  try {
-    const answer = await change("recab.keep", {});
-    succeeded(`Keeping root ${booted}`, [wordsOf(answer) || `Root ${booted} is now the boot default.`]);
-  } catch (error) {
-    replacePage(refusal(`Root ${booted} was not kept`, error));
-  }
-}
-
-async function doNotStartOther() {
-  try {
-    await change("recab.boot-other", { cancel: true });
-    flash("The other root is not picked for the next boot.");
-    readAgain();
-  } catch (error) {
-    bootFailure(error, false);
-  }
-}
-
-async function pickOther(unchecked) {
-  const s = data.status;
-  try {
-    const answer = await change("recab.boot-other", unchecked ? { unchecked: true } : {});
-    const notes = answer && Array.isArray(answer.notes) ? answer.notes.filter((note) => note) : [];
-    if (!notes.length) {
-      flash(`Root ${s.other} starts at the next boot, once.`);
-      readAgain();
-      return;
-    }
-    // What recab noted about the other root is said before going back.
-    succeeded(`Starting root ${s.other} at the next boot`, [
-      `Root ${s.other} starts at the next boot, once. ${rollbackPromise(s.booted)}`,
-      ...notes,
-    ]);
-  } catch (error) {
-    bootFailure(error, unchecked);
-  }
-}
-
-function bootFailure(error, unchecked) {
-  const s = data.status;
-  const other = s ? s.other : "the other root";
-  const text = refusalText(error) || "recab stopped without saying why.";
-  const code = Number(error && error.code);
-  if (code === 20) {
-    // The firmware variables cannot be changed here: recab's words say how to pick it in the boot menu.
-    replacePage(refusal(`Root ${other} cannot be picked from here`, error));
-    return;
-  }
-  if (code === 21 && String(text).includes("--unchecked") && !unchecked) {
-    const offers = [];
-    if (s && s.other_bootable) offers.push(button("Pick anyway", { onPress: () => askPickAnyway() }));
-    offers.push(button(`Make root ${other} a copy`, { onPress: () => askCopy() }));
-    replacePage(refusal(`Root ${other} should not be started`, error, offers, `Root ${other} should not be started`));
-    return;
-  }
-  replacePage(refusal("It stopped", error));
-}
-
-async function askPickAnyway() {
-  const s = data.status;
-  const problems = Array.isArray(s.other_problems) ? s.other_problems : [];
-  const happens = [
-    problems.length
-      ? `The checks of root ${s.other} found: ${problems.join("; ")}`
-      : `The checks of root ${s.other} at this boot found a problem.`,
-    `Root ${s.other} is picked for the next start, once, without checking it again.`,
-    rollbackPromise(s.booted),
-    `Making root ${s.other} a copy of root ${s.booted} fixes the problems instead.`,
-    await adminLine(),
-  ];
-  replacePage(
-    before({
-      title: `Start root ${s.other} at the next boot although its checks found a problem?`,
-      happens,
-      command: "recab boot-other --unchecked --json",
-      go: `Pick root ${s.other} anyway`,
-      onGo: () => pickOther(true),
-      onCancel: () => show(),
-    }),
-  );
-}
-
-async function askRestartQuestion() {
-  const s = data.status;
-  replacePage(
-    await askRestart(
-      { starts: startsNext(s), nextOnce: Boolean(s.next_boot_once) },
-      { onGo: () => restartNow(replacePage, () => show()), onCancel: () => show() },
+  return [
+    say("A and B use the same settings. Starting the other one does not undo a setting, and does not bring back a deleted document."),
+    ...notes.map((note) => panel("", { tone: "open" }, say(note))),
+    el("h3", {}, "Saved settings"),
+    settingsPanel("Saved settings", saved, "No settings are saved yet."),
+    el("h3", {}, "Changed on this computer"),
+    settingsPanel(
+      "Changed on this computer",
+      changed,
+      data.updated
+        ? "Nothing you changed hid a file the last release shipped."
+        : `Not looked for yet. Putting a release into ${other()} looks for your settings that hide a file the system ships, and lists them here.`,
     ),
-  );
+  ];
 }
 
-// `version` is installed into the other root; `discard` overwrites a root that
-// was changed by hand.
-async function askRelease(version, { reinstall = false, discard = false } = {}) {
-  const s = data.status;
-  const other = s.other;
-  const booted = s.booted;
-  const { state } = releaseState(data.known);
-  const download = reinstall || state.version !== version ? 0 : state.downloadBytes;
-  const partly = !reinstall && state.version === version && state.unfinished.length > 0;
-  const shown = version || "the release";
-  const happens = [];
-  if (discard) {
-    happens.push(`Root ${other} was changed after recab or Recipe last wrote it. Those changes are lost. 'recab compare' lists them.`);
-  } else if (reinstall) {
-    happens.push(`This computer already runs release ${shown}. It is downloaded, checked and installed again.`);
-  } else if (partly) {
-    happens.push(
-      `The system itself is release ${shown} already. ${unfinishedWords(state.unfinished)} What is missing is downloaded and checked.`,
-    );
-  } else if (download > 0) {
-    happens.push(`Release ${shown} is downloaded (${bytes(download)}) and checked.`);
-  } else {
-    happens.push(`Release ${shown} is downloaded and checked.`);
-  }
-  happens.push("Your settings in /etc are saved first, so they can be restored if the new release does not suit them.");
-  happens.push(
-    `Root ${other} is overwritten with a fresh copy of root ${booted}, and release ${shown} is installed into it.`,
-  );
-  happens.push(
-    `Programs for everyone come along with the copy. Programs waiting only in root ${other} are written into it again. ` +
-      "Changes made there by hand are lost.",
-  );
-  if (discard) {
-    if (s.other_holds === "previous") {
-      happens.push(`Root ${other} holds the previous system. After this there is no previous system to start.`);
-    }
-  } else {
-    happens.push(...otherRootFacts());
-  }
-  happens.push(`Root ${booted} is not changed.`);
-  happens.push(
-    `At the end root ${other} is picked for the next start, once. Where the firmware settings cannot be ` +
-      "changed, you choose it in the boot menu instead; the end of the update says how.",
-  );
-  happens.push(rollbackPromise(booted));
-  if (waitsForKeep(s)) {
-    happens.push(`Root ${booted} is not kept yet: recab refuses to write root ${other} until you keep root ${booted}.`);
-  }
-  happens.push(await adminLine());
-  const flags = `${reinstall ? "--reinstall " : ""}${discard ? "--discard-changes " : ""}`;
-  replacePage(
+async function askReset(path, relative) {
+  question(
     before({
-      title: discard
-        ? `Discard the changes made to root ${other} by hand?`
-        : reinstall
-          ? `Reinstall release ${shown} into the other root?`
-          : partly
-            ? `Finish installing release ${shown}?`
-            : `Install release ${shown} into the other root?`,
-      happens,
-      command: `recab update ${flags}--stop-on-stdin-close --json`,
-      go: discard
-        ? `Discard the changes and install ${shown}`
-        : reinstall
-          ? `Reinstall release ${shown}`
-          : partly
-            ? "Finish the update"
-            : `Install release ${shown}`,
-      onGo: () => startRelease({ ...(reinstall ? { reinstall: true } : {}), ...(discard ? { discard: true } : {}) }),
-      onCancel: () => show(),
-    }),
-  );
-}
-
-async function startRelease(args) {
-  try {
-    const answer = await change("recab.update", args);
-    if (answer && answer.run) go(`/run/${answer.run}`);
-  } catch (error) {
-    replacePage(refusal("The update did not start", error));
-  }
-}
-
-async function askReset(path) {
-  const shown = `/etc/${etcRelative(path)}`;
-  replacePage(
-    before({
-      title: `Reset ${shown}?`,
+      title: `Use the original of ${relative}?`,
       happens: [
-        `At the next restart your change to ${shown} is taken away, and what the root ships is used again.`,
-        "Your version is not deleted: it is set aside in /var/lib/recab/etc/set-aside/.",
-        "Nothing changes before the next restart. It takes effect at the next restart, whichever root starts.",
+        `Your version of ${relative} is set aside.`,
+        "At the next start the file the system ships is used again. Your version is kept in /var/lib/recab/etc/set-aside, not deleted.",
         await adminLine(),
       ],
       command: `recab settings reset ${path}`,
-      go: "Reset at the next restart",
-      onGo: () => request("recab.settings-reset", { path }, `Resetting ${shown} at the next restart`),
-      onCancel: () => show(),
+      go: "Use the original",
+      onGo: () => request("recab.settings-reset", { path }, "The setting was not changed"),
+      onCancel: back,
     }),
   );
 }
 
-async function askRestore(name, version, path) {
-  replacePage(
+async function askRestore(name, since) {
+  question(
     before({
-      title: `Restore the settings saved before ${version}?`,
+      title: "Bring back the settings?",
       happens: [
-        path
-          ? `At the next restart the settings in /etc are put back as they were before ${version} was installed (saved in ${path}).`
-          : `At the next restart the settings in /etc are put back as they were before ${version} was installed.`,
-        "You give up every change to settings made since that update. A password changed after it is the old one again.",
-        "The settings you have now are not deleted: at that restart they are set aside in /var/lib/recab/etc/set-aside/, where they can be read.",
-        "Nothing changes before the next restart. It takes effect at the next restart, whichever root starts.",
+        `Changes to settings since ${since} are given up, a changed password too.`,
+        "This takes effect at the next start. The settings you have now are set aside, not deleted.",
         await adminLine(),
       ],
       command: `recab settings restore ${name} --yes`,
-      go: "Restore at the next restart",
-      onGo: () => request("recab.settings-restore", { name }, `Restoring the settings saved before ${version}`),
-      onCancel: () => show(),
+      go: "Bring back",
+      onGo: () => request("recab.settings-restore", { name }, "The settings were not brought back"),
+      onCancel: back,
     }),
   );
 }
 
 async function request(op, args, title) {
+  await afterLooking();
   try {
-    const answer = await change(op, args);
-    succeeded(title, [wordsOf(answer), "It takes effect at the next restart."]);
+    await change(op, args);
   } catch (error) {
-    replacePage(refusal("It stopped", error));
+    failure(title, error);
+    return;
   }
+  flash("It takes effect at the next start.");
+  readBack();
 }
 
-// ---------------------------------------------------------------- the page
+// ---------------------------------------------------------------- reading
+
+// What only the runs tell: a change of the two roots that is still going, and
+// what the last update since this start said (the settings that hide a file of
+// the release, and how to pick the other root where recab could not).
+async function readRuns(into) {
+  const seen = await quiet(runs());
+  const listed = (Array.isArray(seen) ? seen : []).filter((one) => /^recab\.(copy|combine|update)$/.test(one.op));
+  into.going = listed.find((one) => one.running && !one.end) || null;
+  const update = listed.find((one) => one.op === "recab.update" && one.end && Number(one.end.code) === 0);
+  if (!update || (into.bootedAt && update.end.ended < into.bootedAt)) return;
+  const events = await whatRunSaid(update.id);
+  const last = (kind) => events.filter((event) => event.event === kind).pop() || null;
+  const done = last("done");
+  into.hidden = last("hidden_settings");
+  into.updated = Boolean(done && !done.up_to_date);
+  if (done && done.next_boot === "choose-in-menu") {
+    into.menu = {
+      version: done.version || "",
+      words: withoutCommands(done.menu) || "It was not picked for the next start. Restart, and choose it in the boot menu.",
+    };
+  }
+}
 
 export const page = {
   path: "/roots",
 
   async read() {
-    // A system with one root has no two roots to show.
+    // A system with one root has no A and B to show.
     const who = await quiet(hello());
     if (who && Number(who.roots) === 1) {
       go("/updater");
       return { gone: true };
     }
-    const into = { status: null, problem: null, permission: false, known: null, knownProblem: null, last: null, hidden: null };
+    const into = {
+      status: null,
+      problem: null,
+      permission: false,
+      known: null,
+      knownProblem: null,
+      bootedAt: 0,
+      going: null,
+      hidden: null,
+      updated: false,
+      menu: null,
+    };
     const about = await quiet(ask("system.about"));
-    const bootedAt = about && about.uptime_secs > 0 ? Date.now() / 1000 - about.uptime_secs : 0;
+    into.bootedAt = about && about.uptime_secs > 0 ? Date.now() / 1000 - about.uptime_secs : 0;
     await Promise.all([
       ask("release.known").then(
-        (answer) => {
-          into.known = answer;
-        },
-        (error) => {
-          into.knownProblem = error;
-        },
+        (answer) => (into.known = answer),
+        (error) => (into.knownProblem = error),
       ),
       ask("recab.status").then(
-        (answer) => {
-          into.status = answer;
-        },
+        (answer) => Object.assign(into, readStatus(answer)),
         (error) => {
           into.problem = error;
           into.permission =
-            error.kind === "needs-admin" || error.kind === "not-allowed" || /Permission denied/.test(error.text || "");
+            !adminIsOn() && (error.kind === "needs-admin" || error.kind === "not-allowed" || /Permission denied/.test(error.text || ""));
         },
       ),
-      readPast(into, bootedAt),
+      readRuns(into),
     ]);
-    const status = into.status;
-    if (status && status.available === false) {
-      into.problem = {
-        kind: "failed",
-        text: status.why || "recab, which reads the two roots, is not on this system.",
-      };
-      into.status = null;
-    } else if (status) {
-      const schema = status.schema_version;
-      if (Number(schema) !== 12) {
-        const text = `recab answered in a form recweb does not know (schema ${schema === undefined || schema === null ? "missing" : schema}; it reads schema 12).`;
-        into.problem = { kind: "refused", text };
-        into.status = null;
-      } else if (!status.booted || !status.other) {
-        into.problem = { kind: "failed", text: "recab did not say which root is booted and which is the other." };
-        into.status = null;
-      }
-    }
     return into;
   },
 
@@ -925,11 +1334,40 @@ export const page = {
       root.append(dim("Taking you to the Updater…"));
       return root;
     }
-    show();
-    // The page before reinstalling the release a finished update said is up to date.
-    if (data.status && params && params.reinstall) askRelease(String(params.reinstall), { reinstall: true });
+    view = { kind: "list" };
+    look = { state: "idle", said: "", done: null };
+    if (!data.status) {
+      draw();
+      return root;
+    }
+    if (!data.status.by_hand_checked) full = new Map();
+    const wanted = (params && params.ask) || "";
+    if (wanted === "drop") warn("drop");
+    else if (wanted === "keep") {
+      draw();
+      askKeep();
+    } else if (wanted === "release") {
+      draw();
+      askRelease(String(params.version || ""), { reinstall: Boolean(params.reinstall) });
+    } else {
+      if (momentOpens()) view = { kind: "moment", asked: false };
+      momentAsked = false;
+      // Looked for without being asked only while that needs no password.
+      if (adminIsOn() && !data.going && !data.status.by_hand_checked && !data.status.unfinished) startLook(true);
+      draw();
+    }
     return root;
   },
 
-  leave() {},
+  // A question or a choice is not thrown away by a reading of its own.
+  holds: () => view.kind !== "list" || look.state === "running",
+
+  leave() {
+    view = { kind: "list" };
+  },
+
+  forget() {
+    full = new Map();
+    open = new Set();
+  },
 };

@@ -9,6 +9,18 @@ import { el } from "../kit/dom.js";
 import { go, readAgain } from "../kit/frame.js";
 import { panel, facts, button, head, stack } from "../kit/panel.js";
 import { askRestart, releaseState, restartNow, unfinishedWords } from "../kit/release.js";
+import {
+  changesOf,
+  changesWords,
+  eachWithoutCommands,
+  goesBackByItself,
+  holdsRelease,
+  notDefault,
+  readStatus,
+  serviceName,
+  waitsForKeep,
+  withoutCommands,
+} from "../kit/roots.js";
 import { bar } from "../kit/steps.js";
 import { bytes, counted, list, quiet } from "../kit/words.js";
 import { filledMounts, fullMounts, mountName, rootsOf, usedPart, usedPercent } from "./disks.js";
@@ -83,8 +95,8 @@ function releaseRows(release, roots, recab) {
     if (roots === 2) {
       text =
         recab && recab.other && recab.booted
-          ? `It is installed into root ${recab.other}. Root ${recab.booted} is not changed.`
-          : "It is installed into the other root. The running root is not changed.";
+          ? `It goes into ${recab.other}. ${recab.booted}, which you are using, is not changed.`
+          : "It goes into the other root. The one you are using is not changed.";
     } else if (running) {
       text = `This system runs ${running}.`;
     } else {
@@ -106,82 +118,55 @@ function releaseRows(release, roots, recab) {
   return rows;
 }
 
-// recab's own status, schema 12: only the states in which it waits for a person.
+// recab's own status: the states in which it waits for a person, in the words
+// of the page A and B.
 function recabRow(status) {
-  if (!status || typeof status !== "object") return null;
-  const roots = "See the two roots";
-  const press = () => go("/roots");
-  const other = status.other ? `root ${status.other}` : "the other root";
+  if (!status) return null;
+  const B = status.booted;
+  const O = status.other;
+  const need = (title, text) => ({ title, text, action: "See A and B", press: () => go("/roots") });
   if (status.startup === "held_back") {
     const failed = Array.isArray(status.new_failures) ? status.new_failures : [];
-    return {
-      title: "This root was held back",
-      text: failed.length
-        ? `It finished starting with services failing that worked at the last good start of the default root: ${list(failed)}. Changes wait until you keep this root or start ${other}.`
-        : `It finished starting worse than the default root did. Changes wait until you keep this root or start ${other}.`,
-      action: roots,
-      press,
-    };
+    return need(
+      `${B} is running, but not everything started`,
+      `${failed.length ? `${list(failed.map(serviceName))} did not start. ` : ""}The next start goes back to ${O}, unless you keep ${B}.`,
+    );
   }
-  // While the booted root is not the boot default and the other root can be
-  // started, nothing writes the other root until `recab keep`. A start that is
-  // still running may still make it the default, so that is not this row.
-  if (
-    status.booted_is_default === false &&
-    status.other_bootable !== false &&
-    status.startup !== "starting" &&
-    status.startup !== "restarting"
-  ) {
-    const parts = [
-      status.booted
-        ? `The booted root (${status.booted}) is not the boot default.`
-        : "The booted root is not the boot default.",
-    ];
-    if (status.boot_default) parts.push(`The boot default is root ${status.boot_default}.`);
-    if (status.next_boot_once) parts.push(`Root ${status.next_boot_once} is picked for the next boot, once.`);
-    parts.push(`Nothing writes ${other} until you keep this root or start ${other}.`);
-    return {
-      title: "This root is not the boot default",
-      text: parts.join(" "),
-      action: roots,
-      press,
-    };
+  // A start that is still running may still make it the default by itself.
+  if (notDefault(status) && !["starting", "restarting"].includes(status.startup)) {
+    const waits = waitsForKeep(status) ? ` Nothing is written into ${O} before ${B} is kept.` : "";
+    return need(`The next start does not use ${B}`, `It goes back to ${status.boot_default || O}, unless you keep ${B}.${waits}`);
+  }
+  if (status.unfinished === "combine") {
+    return need(`Combining into ${O} did not finish`, `The changes of ${O} are saved. ${O} cannot be started until this is finished.`);
   }
   if (status.other_bootable === false) {
-    const said = Array.isArray(status.other_problems) && status.other_problems[0];
-    return {
-      title: "The other root cannot be started",
-      text: said || `A copy into ${other} did not finish.`,
-      action: roots,
-      press,
-    };
+    return need(`${O} is not finished`, `${O} cannot be started. Copy ${B} to ${O} to finish it.`);
   }
   const aside = status.settings_set_aside;
   if (aside && aside.fstab && aside.this_boot) {
-    return {
-      title: "Your change to /etc/fstab was set aside",
-      text: "On an A/B system, mounts are part of the root. Put the line into /run/recab/other/etc/fstab and start that root ('recab boot-other').",
-      action: roots,
-      press,
-    };
+    return need(
+      "Your change to /etc/fstab was set aside",
+      `Mounts belong to A and B each. Put the line into ${status.other_mount || "/run/recab/other"}/etc/fstab and restart into ${O}.`,
+    );
   }
   if (status.settings === "locked" || status.settings === "temporary") {
-    return {
-      title: "The settings could not be used",
-      text: status.settings_reason || "This boot used the settings the root shipped.",
-      action: roots,
-      press,
-    };
+    return need(
+      status.settings === "locked" ? "The settings are locked at this start" : "Changes to settings are lost at the next start",
+      withoutCommands(status.settings_reason) || "This start uses the settings the system ships.",
+    );
   }
   if (status.other_healthy === false) {
-    const said = Array.isArray(status.other_problems) && status.other_problems[0];
-    return {
-      title: "The other root has problems",
-      text: said || "Its checks found a problem.",
-      action: roots,
-      press,
-    };
+    return need(`${O} should not be started`, eachWithoutCommands(status.other_problems)[0] || "Its checks found a problem.");
   }
+  const its = changesOf(status, O);
+  if (its.length && changesOf(status, B).length) {
+    return need(
+      "A and B each have changes the other does not",
+      holdsRelease(its) ? `${O} holds another release. To combine them, start ${O} and combine there.` : "Combine them to lose nothing.",
+    );
+  }
+  if (its.length) return need(`${O} has ${changesWords(its.length)} to try`, `Restart to use ${O}. ${goesBackByItself(O, B)}`);
   return null;
 }
 
@@ -260,11 +245,7 @@ function aboutFacts(about, network, who) {
 async function askRestartHere(view, about, recab) {
   view.replaceChildren(
     await askRestart(
-      {
-        starts: recab ? recab.next_boot_once || recab.boot_default || "" : "",
-        nextOnce: Boolean(recab && recab.next_boot_once),
-        singleRoot: about.roots !== 2,
-      },
+      { status: recab, singleRoot: about.roots !== 2 },
       { onGo: () => restartNow((element) => view.replaceChildren(element), () => readAgain()), onCancel: () => readAgain() },
     ),
   );
@@ -284,7 +265,7 @@ export const page = {
       quiet(ask("recipe.updates", { place: "me" })),
       quiet(ask("recipe.updates", { place: "everyone" })),
     ]);
-    return { about, who, disks, network, release, recab, mine, everyone };
+    return { about, who, disks, network, release, recab: readStatus(recab).status, mine, everyone };
   },
 
   draw(data) {

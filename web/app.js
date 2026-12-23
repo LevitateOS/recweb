@@ -216,7 +216,7 @@ function railGroups() {
     },
     {
       title: twoRoots() ? "Recab" : "Updater",
-      entries: twoRoots() ? [["/roots", "The two roots"]] : [["/updater", "System release"]],
+      entries: twoRoots() ? [["/roots", "A and B"]] : [["/updater", "System release"]],
     },
     {
       title: "Server",
