@@ -192,11 +192,11 @@ that name.
 | `recipe.storage` | `recipe storage --json` | Person | JSON |
 | `recipe.history` me / everyone | `recipe history --json` / `recipe --system history --json` (brief 7) | Person / Best | JSON |
 | `recipe.read` | `recipe info NAME --package-root /var/lib/recipe`, then the file its `Recipe:` line names | Person | text |
-| `recipe.install` `place name [keep]` | `recipe [--system] install NAME --machine-events [--keep\|--no-keep] --stop-on-stdin-close` | Person / Root | run, events on stderr |
+| `recipe.install` `place name [keep] [without_copy]` | `recipe [--system] install NAME --machine-events [--keep\|--no-keep] [--without-copy] --stop-on-stdin-close` | Person / Root | run, events on stderr |
 | `recipe.download` `name` | `recipe download NAME --machine-events --stop-on-stdin-close` | Person | run, stderr |
 | `recipe.build` `name [keep]` | `recipe build NAME --machine-events [--keep\|--no-keep] --stop-on-stdin-close` | Person | run, stderr |
-| `recipe.update` `place names [keep]` | `recipe [--system] update NAME… --machine-events [--keep\|--no-keep] --stop-on-stdin-close` | Person / Root | run, stderr |
-| `recipe.remove` `place name [only_program]` | `recipe [--system] remove NAME --machine-events [--keep] --stop-on-stdin-close` | Person / Root | run, stderr |
+| `recipe.update` `place names [keep] [without_copy]` | `recipe [--system] update NAME… --machine-events [--keep\|--no-keep] [--without-copy] --stop-on-stdin-close` | Person / Root | run, stderr |
+| `recipe.remove` `place name [only_program] [without_copy]` | `recipe [--system] remove NAME --machine-events [--keep] [--without-copy] --stop-on-stdin-close` | Person / Root | run, stderr |
 | `recipe.cleanup` `[name] [what]` | `recipe cleanup [NAME] --machine-events [--downloads\|--build] --stop-on-stdin-close` | Person | run, stderr |
 | `recipe.cleanup-logs`, `recipe.remove-image` | `recipe cleanup --logs`, `recipe runtime remove` | Person | run |
 | `recipe.refresh` `[source]` | `recipe refresh [NAME] --package-root /var/lib/recipe` | Person | run |

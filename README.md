@@ -30,6 +30,18 @@ the wording and of the commands; the requirements win where they disagree.
   output, and the result. Following a run reads that folder, so a run survives
   the browser being closed, recweb being stopped and the next start of recweb.
 
+When Recipe pauses because the other root still holds the previous system
+(`other_root_behind`, exit 21), the run's page says that nothing was changed
+and what that root lacks, and offers two ways on. **Copy first** runs
+`recab copy` and then the same change; the previous system in that root is then
+gone. **Go on without the copy** runs the same change with `--without-copy`.
+The change after a copy is started by the open page, not by the server: a copy
+that fails or is stopped, or a closed page, leaves it unmade. Before either way
+the page reads `recab status` again, and when that root no longer holds the
+previous system it repeats the plain change, so that Recipe looks afresh. The
+second way is the row argument `without_copy`, which recmcp's rows take only
+from a browser session of recweb, never from an agent.
+
 There is no embedded agent and no rule of its own. "Copy for agent" copies
 text; it does nothing else.
 
@@ -111,6 +123,9 @@ cargo build -p recweb -p levitate-recipe && RECWEB_RECIPE=$PWD/target/debug/reci
 It prints the address to open. Without `RECWEB_ADMIN_HELPER`, turning on
 administrator access there starts root's helper as you, so that nothing for
 the whole system can be changed.
+
+`RECIPE_STANDIN_BEHIND=1`, with one `RECAB_STANDIN_STATE` file and
+`RECAB_STANDIN_SCENARIO=previous`, makes the stand-ins pause as described above.
 
 The stand-ins are `tools/gui/recipe/fixtures/recipe`, `tools/gui/recab/fixtures/recab`
 (and its `root-helper` and `reboot`) and `tools/gui/updater/fixtures/recupdate`.

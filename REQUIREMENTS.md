@@ -177,7 +177,13 @@ the page before a restart also says who else is signed in.
 
 **REQ-11. Every refusal has a way on.** Root B changed by hand, root B held
 back, a copy cut short, settings that hide a file of the release: each shows
-recab's own text and the button the app offers for it.
+recab's own text and the button the app offers for it. Recipe's pause before a
+change into a root B that holds the previous system shows what B lacks and
+offers "Copy first" and "Go on without the copy". The person at the page
+chooses; an agent has no way to give that answer.
+*Verified* against the stand-ins in a browser (2026-12-24): both ways, a copy
+that fails, a copy that is stopped, and another page opened during the copy.
+*Still pending:* the real `recipe` and `recab` on an installed system.
 
 What waits in root B when a copy or a release overwrites it is not recweb's
 concern: Recipe keeps a record in `other-root.json` and writes those programs

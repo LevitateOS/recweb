@@ -8,6 +8,7 @@
 // container, where there is one place.
 
 import { ask, hello } from "../api.js";
+import { afterCopy, copyAbout, pausePanel } from "./behind.js";
 import { el } from "./dom.js";
 import { copyForAgent, panel, say } from "./panel.js";
 import { isInternal, quiet, soft, unavailableLine } from "./words.js";
@@ -249,7 +250,9 @@ export function wentWhere(answer) {
 // The result of a run that failed in a way only this program knows, or null.
 // recab says an exit 21 in its own words on stderr, not in an event: the page
 // of the two roots knows which refusal it is and has the way on.
-export function ownResult({ code, op, lines, reason }) {
+export function ownResult({ code, op, lines, reason, failure, record }) {
+  const paused = pausePanel({ code, failure, record, back: "/installed" });
+  if (paused) return paused;
   const refusal = lines.filter((line) => String(line).includes("recab:")).pop() || reason;
   if (code !== 21 || op !== "recab.copy" || !refusal) return null;
   return panel(
@@ -306,5 +309,7 @@ export const unrunnable = (recipe) => (recipe.runs_here === false ? unavailableL
 // A link is an ordinary link here, and nothing is told to an agent.
 export const openAddress = null;
 export const toAgent = null;
-export const runAbout = () => "";
-export const afterRun = () => {};
+
+// What a run's page says beside the run itself: a copy that a change waits for.
+export const runAbout = copyAbout;
+export const afterRun = afterCopy;

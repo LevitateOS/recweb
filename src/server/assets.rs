@@ -47,6 +47,11 @@ pub static ASSETS: &[Asset] = &[
         include_bytes!("../../web/kit/shell.js")
     ),
     asset!(
+        "/kit/behind.js",
+        JS,
+        include_bytes!("../../web/kit/behind.js")
+    ),
+    asset!(
         "/kit/release.js",
         JS,
         include_bytes!("../../web/kit/release.js")
