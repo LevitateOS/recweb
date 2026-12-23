@@ -7,7 +7,7 @@ Read in this order: this file to the end of section 4, your own brief in
 section 5, and the files your brief names. Nothing else is needed.
 
 - **What it must do:** [`REQUIREMENTS.md`](REQUIREMENTS.md).
-- **What it looks like:** [`design/`](design), 31 screens as plain HTML with one
+- **What it looks like:** [`design/`](design), 42 screens as plain HTML with one
   stylesheet. Open `design/Main.html` in a browser; the links work.
 - **How the desktop apps say it:** `tools/gui`, above all the READMEs of
   `gui/recipe`, `gui/recab` and `gui/updater`.
@@ -203,9 +203,13 @@ that name.
 | `recipe.source-add` | `recipe source add ADDRESS --package-root /var/lib/recipe` (a folder: `--path FOLDER`) | Root | run |
 | `recipe.source-remove` | `recipe source remove NAME --package-root /var/lib/recipe` | Root | run |
 | `recab.status` | `recab status --json` | Best | JSON |
+| `recab.changes` | `recab changes --json` (compares the files; may take minutes) | Root | JSON |
+| `recab.combine-plan` | `recab combine --dry-run --json` | Root | JSON |
+| `recab.combine` `[take_a] [take_b]` | `recab combine [--take A ID]… [--take B ID]… --machine-events --stop-on-stdin-close` | Root | run, stderr |
+| `recab.copy-when` `[days]` | `recab copy-when before-change\|days N --json` | Root | JSON |
 | `recab.copy` `[discard]` | `recab copy [--discard-changes] --machine-events --stop-on-stdin-close` | Root | run, stderr |
 | `recab.update` `[reinstall] [discard]` | `recab update [--reinstall] [--discard-changes] --stop-on-stdin-close --json` | Root | run, events on **stdout** |
-| `recab.boot-other` `[cancel\|unchecked]` | `recab boot-other [--cancel\|--unchecked] --json` | Root | JSON |
+| `recab.boot-other` `[cancel\|unchecked\|older]` | `recab boot-other [--cancel\|--unchecked\|--older] --json` | Root | JSON |
 | `recab.keep` | `recab keep --json` | Root | JSON |
 | `recab.settings-reset`, `.settings-restore` | `recab settings reset PATH`, `recab settings restore NAME --yes` | Root | JSON or text |
 | `release.check` | `recupdate check --json` | Person | JSON |
@@ -358,7 +362,7 @@ web/index.html            an empty frame
 web/style.css             design/recweb.css, plus what only a live page needs
 web/app.js                the frame, the router (#/installed), signing in, administrator access
 web/api.js                ask(op,args)  change(op,args)  follow(run,onLine)  stop(run)
-web/kit/                  dom.js frame.js panel.js table.js steps.js before.js run.js release.js words.js
+web/kit/                  dom.js frame.js panel.js table.js steps.js before.js run.js release.js roots.js words.js
 web/pages/                browse installed program sources storage run · roots updater · overview services logs disks network terminal
 web/vendor/               xterm.js and its fit add-on, with their licences
 web/fonts/                Noto Sans and Noto Sans Mono, with their licence
@@ -388,7 +392,7 @@ fills them, briefs 4 to 6 use them as given here.
 
 | File | Exports |
 | --- | --- |
-| `api.js` | `ask(op, args)`, `change(op, args)` → the answer or `{run}`, `follow(id, from, onLine, signal)` → a promise of `end`, `stop(id)`, `runs()`, `openTerminal()` → the WebSocket. Failures throw `Refusal` with `kind`, `text`, `command`, `code` |
+| `api.js` | `ask(op, args)`, `askAsAdmin(op, args)` (a read that needs the password), `change(op, args)` → the answer or `{run}`, `follow(id, from, onLine, signal)` → a promise of `end`, `stop(id)`, `runs()`, `openTerminal()` → the WebSocket. Failures throw `Refusal` with `kind`, `text`, `command`, `code` |
 | `kit/dom.js` | `el(tag, attributes, ...children)`; `on…` attributes are listeners, strings become text |
 | `kit/frame.js` | `go(path)`, `setStatus(text)`, `flash(text)`, `setBadge(path, number)`, `readAgain()` |
 | `kit/panel.js` | `panel(title, {tone}, ...children)` with tone `plain`, `on`, `open`, `ready`, `wrong`; `facts([[name, value]])`; `button(text, {main, off, onPress})`; `problem(error, again)`; `copyForAgent(textOf)` |
@@ -396,7 +400,8 @@ fills them, briefs 4 to 6 use them as given here.
 | `kit/steps.js` | `mark(state, number)` with state `wait`, `run`, `done`, `skip`, `fail`; `plan(programs)`; `sequence(steps)`; `bar(part)` |
 | `kit/before.js` | `before({title, lead, happens, command, go, onGo, onCancel})` |
 | `kit/run.js` | `runView(ids, {onEnd})`: plan, progress, Stop, output, result; `leave()` ends its follows |
-| `kit/release.js` | `releaseCard(known, {go, onGo, onCheck})`, `releaseRun(id, {onEnd})` |
+| `kit/release.js` | `releaseCard(known, {go, onGo, onCheck, off})`, `writeRun(id, record)`, `askRestart(options, {onGo, onCancel})`, `restartNow(show, again)` |
+| `kit/roots.js` | what recab's status says, in the Recab app's words: `readStatus(answer)`, `changesOf(status, letter)`, `bands(status)`, `changeRow(change, …)`, `missingWords(status, starts)` |
 | `kit/words.js` | `bytes(n)`, `when(seconds)`, `since(seconds)`, `list(names)`, and what the Recipe pages share: `readPlaces()`, `placesOf()`, `marksOf()`, `qualified()`, `programPath()` |
 
 - **`kit/dom.js` makes elements with text nodes. `innerHTML` is not used
@@ -560,7 +565,7 @@ them, `PhoneInstalled`, `PhoneRoots`, `LookEmberLight`, `LookLevitate`, `LookAco
 `BeforeCopy` and `Running` for the kit. Read `gui/kit/README.md` and the headers
 in `gui/kit` for the names and shapes of the parts.
 
-- The frame comes from `/api/hello`: Recab's group shows "The two roots" or, on
+- The frame comes from `/api/hello`: Recab's group shows "A and B" or, on
   one root, "Updater". The number on Installed is the number of updates.
 - A run in progress is always one press away, from any page, also after signing
   in again.
@@ -598,9 +603,9 @@ pages. The words are in `gui/recipe/src/{pages,storage,sources,sourceview}.cpp`.
   Both runs go at the same time. The app runs them one after the other, but
   there the window that starts the second one stays open; here it would be lost
   with the browser tab (REQ-12). Stop on their page stops both, as in the app.
-- `pages/run.js` is the page of every run. When the run's `op` is `recab.update`
-  or `release.apply` it draws `releaseRun` from `kit/release.js` (brief 5),
-  otherwise `runView`.
+- `pages/run.js` is the page of every run. When the run's `op` is `recab.copy`,
+  `recab.combine`, `recab.update` or `release.apply` it draws `writeRun` from
+  `kit/release.js` (brief 5), otherwise `runView`.
 - If `recipe.updates` or `recipe.history` for everyone answers that Recipe does
   not support it, show the rest of the page and say what is missing. Do not
   compare versions here.
@@ -610,22 +615,26 @@ pages. The words are in `gui/recipe/src/{pages,storage,sources,sourceview}.cpp`.
 
 ### Brief 5. Roots and Updater pages
 
-**Owns:** `web/pages/{roots,updater}.js`, `web/kit/release.js`.
+**Owns:** `web/pages/{roots,updater}.js`, `web/kit/{release,roots}.js`.
 
-Screens: `Roots`, `BeforeRelease`, `ReleaseRun`, `ReleaseDone`, `BeforeRestart`,
-`HeldBack`, `BeforeCopy`, `SingleRoot`. Specifications: `gui/recab/README.md`,
+Screens: `Roots` (changes to try), `Same`, `Older`, `Fork`, `Unfinished`,
+`HeldBack`, `Settings`, `CopyWhen`, `Warning`, `Combine`, `BeforeCopy`,
+`BeforeRelease`, `BeforeRestart`, `CopyRun`, `CombineRun`, `CombineFailed`,
+`ReleaseRun`, `ReleaseDone`, `SingleRoot`. Specifications: `gui/recab/README.md`,
 `gui/updater/README.md`. Words: `gui/recab/src/{pages,window,status}.cpp`,
 `gui/kit/release.cpp`, `gui/updater/src`.
 
 - Every state in the list at the top of `gui/recab/fixtures/recab` must have a
   right page. That file is your list of cases.
-- Refusals are exit 21 and are told apart by recab's text, exactly as
-  `changedByHand`, `waitsForKeep` and `otherRefused` do at the end of
+- Refusals are exit 21 and are told apart by recab's text, as at the end of
   `gui/recab/src/client.cpp`. Each has its button and its page before it.
 - Steps 4 and 5 of a release cannot be stopped; recab says so by event.
 - The page before a restart names who else is signed in.
-- What a copy overwrites: changes made by hand are lost; programs waiting in the
-  other root are written again by Recipe. The app still says otherwise (brief 8).
+- What a copy overwrites: recab refuses (exit 21) while the other root has changes
+  of its own, and `discard` is sent only from the page that lists them.
+- `recab.changes` compares the files and may take minutes. recab does one thing at
+  a time, so a change the person asks for waits for it.
+- `recab.combine` sends its notes as text, not as events.
 
 **Check:** `node --check`.
 
@@ -633,9 +642,7 @@ Screens: `Roots`, `BeforeRelease`, `ReleaseRun`, `ReleaseDone`, `BeforeRestart`,
 own, in a container with real systemd): status, copy, update to a newer signed
 release, the new root started and kept, settings reset and restore, and
 programs installed and removed, all through recweb. What differs from what the
-stand-ins said: `other_changed` in recab's status comes only from recab's own
-record, so a root changed by hand is known from the refusal's words, as in the
-Recab app; `recab keep --json` answers JSON; a failed copy says why in
+stand-ins said: `recab keep --json` answers JSON; a failed copy says why in
 `message`. Not possible there, for want of UEFI firmware: starting the other
 root once, cancelling that, and the whole of `recupdate apply` (it asks for the
 firmware's boot variables before it does anything). Those need a machine or a

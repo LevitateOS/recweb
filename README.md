@@ -17,10 +17,13 @@ the wording and of the commands; the requirements win where they disagree.
   software for yourself or for everyone, see the marks for updates and newer
   upstream versions, update everything at once, manage sources, and see what
   the store holds and what was done to it.
-- **The two roots** (`recab`) — the booted root and the other one, making the
-  other a copy, updating it, starting it at the next boot, settings that the
-  previous release still hides, and the questions before a copy, a release or
-  a restart.
+- **A and B** (`recab`) — the two copies of the system: the one in use, which is
+  locked, and the open one, which takes the changes. The page says how they
+  differ since they were last the same, change by change, files changed by hand
+  included, and offers what fits: restart into the other one to try its changes,
+  copy, undo, combine when each has changes of its own, choose when the older one
+  is copied, keep, put a release in, and the settings both use. Before a start of
+  an older one it lists what would be missing.
 - **Updater** (`recupdate`, one-root systems) — the installed release, the
   daily check's answer, checking, installing, finishing an interrupted or only
   partly installed release and restarting.
@@ -128,7 +131,9 @@ the whole system can be changed.
 `RECAB_STANDIN_SCENARIO=previous`, makes the stand-ins pause as described above.
 
 The stand-ins are `tools/gui/recipe/fixtures/recipe`, `tools/gui/recab/fixtures/recab`
-(and its `root-helper` and `reboot`) and `tools/gui/updater/fixtures/recupdate`.
+(and its `reboot`; its first lines list every state it can play) and
+`tools/gui/updater/fixtures/recupdate`. Leave `RECWEB_ADMIN_HELPER` unset with
+them: root's helper then runs as you and starts the same stand-ins.
 
 ## Sessions and runs
 

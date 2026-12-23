@@ -1,8 +1,8 @@
 # recweb Requirements
 
-**Version:** 0.3.0 (draft)
+**Version:** 0.4.0 (draft)
 
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-23
 
 recweb is the desktop apps in a browser, plus the pages a server needs. It runs
 on EmberOS, LevitateOS and AcornOS. A Fedora or RHEL administrator who manages
@@ -28,7 +28,7 @@ rule of its own about software, roots or releases. If a page needs something a
 command cannot do, the command learns it, and the apps get it too.
 
 **REQ-2. The same pages, parts and words as the apps.** The Recipe pages follow
-the Recipe app, the two roots follow the Recab app, and a system with one root
+the Recipe app, A and B follow the Recab app, and a system with one root
 gets the Updater's page. The parts of `tools/gui/kit` exist in HTML under the
 same names: frame, panel, card, step mark, the page before a change, the page
 of a run. A change of wording or behaviour in an app is made here too.
@@ -56,11 +56,11 @@ runtime image are missing), and the real `recab`, `recupdate` and
 | Cockpit with dnf | recweb |
 | --- | --- |
 | Password once, then administrator access | The same (REQ-4) |
-| Updates with versions | Marks on Installed; the release on the two roots |
+| Updates with versions | Marks on Installed; the release on the page A and B |
 | Install all updates | Update all (REQ-8) |
 | Security updates only | **Not offered.** Recipes carry no severity data, and recweb does not guess |
 | Automatic updates | Not yet (section 8) |
-| Restart after updating | Restart into root B, and back to root A by itself if B starts badly |
+| Restart after updating | Restart into B, and back to A by itself if B does not start |
 | Update history | "What was done", under Storage |
 | Applications | Browse, read the recipe, install, remove |
 | Repositories | Sources |
@@ -168,27 +168,45 @@ EmberOS.
 is a server such as a web server or a database. No screen makes up for that.
 *Needs:* recipes.
 
-## 5. The two roots and releases
+## 5. A and B, and releases
 
 **REQ-10. A page before anything that overwrites or restarts.** Making a copy,
-installing a release, restarting, discarding hand changes and restoring settings
-first say what will happen and which command runs, as the app does. On a server
+combining, installing a release, restarting, keeping, discarding changes and
+restoring settings first say what will happen and which command runs, as the app does. On a server
 the page before a restart also says who else is signed in.
 
-**REQ-11. Every refusal has a way on.** Root B changed by hand, root B held
-back, a copy cut short, settings that hide a file of the release: each shows
-recab's own text and the button the app offers for it. Recipe's pause before a
-change into a root B that holds the previous system shows what B lacks and
-offers "Copy first" and "Go on without the copy". The person at the page
-chooses; an agent has no way to give that answer.
-*Verified* against the stand-ins in a browser (2026-12-24): both ways, a copy
-that fails, a copy that is stopped, and another page opened during the copy.
-*Still pending:* the real `recipe` and `recab` on an installed system.
+**REQ-11. Every refusal has a way on.** The other root has changes of its own, a
+root held back, a copy or a combine cut short, a program that cannot be put back,
+a root whose checks failed, settings that hide a file of the release: each has a
+plain sentence and the button the app offers for it. Where recab's own text names
+a command it is shown under Output, never left out. Recipe's
+pause before a change into a root that lacks something of the booted one shows
+what each root has that the other lacks, and offers "Copy first" where a copy
+loses nothing, "Combine" where both have changes, and "Go on without the copy".
+The person at the page chooses; an agent has no way to give that answer.
 
-What waits in root B when a copy or a release overwrites it is not recweb's
-concern: Recipe keeps a record in `other-root.json` and writes those programs
-again. Only changes made by hand are lost. The Recab app's page before a copy
-says the same, in the same words.
+**REQ-11a. The difference is always shown.** An agent changes the open root, the
+person restarts into it, and later it is copied over the older one. So the page
+always says how A and B relate (the same, one ahead, one behind, both changed, or
+not known) and lists every change since they were last the same, programs,
+releases and files changed by hand. Where the files were not compared the page
+says so and does not call the roots the same. With administrator access on it
+compares them by itself; without, it asks first, because that needs the password.
+
+**REQ-11b. Nothing is lost without being named.** Before a start of a root that
+lacks changes, and before a copy or a release over a root with changes of its own,
+the page lists them, and only Cancel works until the comparison is complete. recab
+refuses to overwrite such changes unless told to discard them; recweb tells it so
+only from that list. "Combine" keeps the changes of both: the page shows what goes
+where first, and asks which one to keep for what was changed in both.
+
+**REQ-11c. When the older root is copied.** Right before the next change, or after
+7 days. The page asks once after a new root started well, and can be asked again.
+
+*Status:* implemented in source, for recab's status schema 13 only.
+*Verified:* on 2026-12-23 every state of the Recab app's stand-in, in a browser at
+1440 and 390 pixels, dark and light.
+*Still pending:* the same with the real `recab` on an installed EmberOS.
 
 ## 6. Running work
 
