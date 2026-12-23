@@ -113,10 +113,10 @@ function drawProblem() {
     put(
       head("A and B"),
       say(
-        "This page shows the two copies of the system on this computer, A and B: the one you are using and the other " +
-          "one. It asks for the administrator password to read them.",
+        "This page shows the two root partitions of this computer, A and B: the one you are using and the other one. " +
+          "It asks for the administrator password to read them.",
       ),
-      row(button("Read the two systems", { main: true, onPress: readAsAdmin })),
+      row(button("Read both roots", { main: true, onPress: readAsAdmin })),
     );
     return;
   }

@@ -17,7 +17,7 @@ the wording and of the commands; the requirements win where they disagree.
   software for yourself or for everyone, see the marks for updates and newer
   upstream versions, update everything at once, manage sources, and see what
   the store holds and what was done to it.
-- **A and B** (`recab`) — the two copies of the system: the one in use, which is
+- **A and B** (`recab`) — the two root partitions: the one in use, which is
   locked, and the open one, which takes the changes. The page says how they
   differ since they were last the same, change by change, files changed by hand
   included, and offers what fits: restart into the other one to try its changes,
