@@ -9,7 +9,7 @@ import * as api from "../api.js";
 import { el } from "./dom.js";
 import { flash, go } from "./frame.js";
 import { button, panel } from "./panel.js";
-import { changeKey, changeName, changesOf, changeWords, readStatus } from "./roots.js";
+import { changeKey, changeName, changesOf, readStatus } from "./roots.js";
 import { startRun } from "./run.js";
 import { quiet, refusalText } from "./words.js";
 
@@ -19,26 +19,48 @@ const AGAIN_MS = 5000;
 
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
-function shortList(changes) {
-  const names = changes.slice(0, SHOWN).map((change) => `${changeName(change)} (${changeWords(change)})`);
-  if (changes.length > SHOWN) names.push(`and ${changes.length - SHOWN} more`);
-  return names.join("; ");
+// One change as Recipe names it. `beside` is what the other side has of the same
+// program, `besideRoot` that side's name.
+function entry(change, beside, besideRoot) {
+  const { kind, action } = change;
+  const name = changeName(change);
+  if (kind === "file" || kind === "files") return `${name}, ${action}${change.by_hand ? " by hand" : ""}`;
+  if (action === "removed") return `${name}, removed in ${change.root}`;
+  const version = change.to || "";
+  if (beside && beside.action === "removed") return `${name} ${version} (removed in ${besideRoot})`;
+  const held = beside ? beside.to : change.from;
+  return typeof held === "string" && held !== version
+    ? `${name} ${version} (${besideRoot} has ${held})`
+    : `${name} ${version}`;
 }
+
+function shortList(entries) {
+  const shown = entries.slice(0, SHOWN);
+  if (entries.length > SHOWN) shown.push(`and ${entries.length - SHOWN} more`);
+  return shown.join("; ");
+}
+
+const sameProgram = (a, b) => a.kind === b.kind && a.name === b.name;
 
 // What the facts say, one sentence for each line.
 function factLines(facts) {
   const { other_root: other, running_root: running, relation } = facts;
   const missing = listOf(facts.missing);
-  const own = listOf(facts.only_other);
+  const theirs = listOf(facts.only_other);
+  const notThere = missing.map((change) => entry(change, theirs.find((their) => sameProgram(their, change)), other));
+  // Where the running root has another version, the line above says so.
+  const onlyThere = theirs
+    .filter((their) => !missing.some((own) => own.action !== "removed" && sameProgram(own, their)))
+    .map((change) => entry(change, undefined, running));
   return [
     relation === "both"
       ? `${running} and ${other} each have changes the other does not.`
       : `${other} does not have everything ${running}, the one you are using, has.`,
-    missing.length ? `Only in ${running}: ${shortList(missing)}.` : "",
-    own.length ? `Only in ${other}: ${shortList(own)}.` : "",
+    notThere.length ? `Not in ${other}: ${shortList(notThere)}.` : "",
+    onlyThere.length ? `Only in ${other}: ${shortList(onlyThere)}.` : "",
     relation === "unknown" ? "recab cannot tell how they compare, so there may be more." : "",
     facts.by_hand_checked ? "" : "Changes made by hand were not looked for. The page A and B looks for them.",
-    `If you change ${other} now and start it, you will not have there what is only in ${running}.`,
+    `If you change ${other} now and start it, you will not have these there.`,
   ].filter(Boolean);
 }
 
