@@ -261,7 +261,11 @@ function stateNow() {
   if (s.relation === "unknown") {
     return {
       title: "recab cannot tell how A and B compare",
-      body: `There is no record yet of when they were last the same. Copy ${B} to ${O} once, and recab can tell from then on.`,
+      body: `${unknownWhy()} ${
+        there.length
+          ? `What it knows to be only in ${O} is listed below. Look at that first: copying ${B} over ${O} drops it.`
+          : `Copying ${B} over ${O} drops what only ${O} has, and recab cannot list that. Look at the files of ${O} first.`
+      }`,
       notices,
       actions: [startOlder(false), copyOver(true)],
     };
@@ -328,6 +332,10 @@ function stateNow() {
     ],
   };
 }
+
+// Why recab cannot tell how A and B compare: no record of the last copy, or a
+// root that cannot be read. Its commands are what the buttons here do.
+const unknownWhy = () => withoutCommands(status().relation_note) || "recab did not say why.";
 
 // When the booted root is copied over the older one.
 function copyMoment() {
@@ -512,7 +520,7 @@ function drawWarning() {
     body = listed.length
       ? `These are in ${B}, but not in ${O}. If you start ${O} now, you will not have them until you go back to ${B}.`
       : s.relation === "unknown"
-        ? `recab cannot list what ${O} lacks: there is no record yet of when A and B were last the same.`
+        ? `recab cannot list what ${O} lacks. ${unknownWhy()}`
         : `If you start ${O} now, you use it until you go back to ${B}.`;
     const first = fork
       ? holdsRelease(its())
@@ -529,9 +537,11 @@ function drawWarning() {
       : s.unfinished === "combine"
         ? `The combine is given up. The changes of ${O} that were saved for it are gone, and ${O} becomes the same as ${B}.`
         : `${O} becomes the same as ${B}. These are gone from ${O} afterwards.`;
-    if (!listed.length && !looking && s.unfinished !== "combine") {
+    if (listed.length && s.relation === "unknown") {
+      body += ` There may be more that only ${O} has. ${unknownWhy()}`;
+    } else if (!listed.length && !looking && s.unfinished !== "combine") {
       if (s.relation === "unknown") {
-        body = `${O} becomes the same as ${B}. What only ${O} has is gone afterwards. recab cannot list it: there is no record yet of when A and B were last the same.`;
+        body = `${O} becomes the same as ${B}. What only ${O} has is gone afterwards, and recab cannot list it. ${unknownWhy()} Look at the files of ${O} first.`;
       } else if (!off) {
         title = `${O} has no changes of its own`;
         body = release ? `${O} is copied from ${B} before the release goes in.` : `${O} becomes the same as ${B}.`;
@@ -699,6 +709,8 @@ async function startCombine() {
   } catch (error) {
     // Cancelled while recab was still reading: the answer is not wanted.
     if (view !== mineNow) return;
+    // Without the password there is no plan to show.
+    if (error && error.kind === "cancelled") view = { kind: "list" };
     failure("Combining is not possible", error);
     return;
   }
@@ -714,6 +726,12 @@ async function startCombine() {
     .filter((item) => item.fate !== "clash" || (!seen.has(item.id) && seen.add(item.id)))
     .map((item) => ({ ...item, clash: clashes.get(item.id) || {} }));
   draw();
+}
+
+// Whether A and B offers it now: an address that asks for it may be old.
+function canCombine() {
+  const s = status();
+  return !data.going && s.relation === "both" && !s.unfinished && s.other_bootable !== false && !waitsForKeep(s) && !holdsRelease(its());
 }
 
 const pickOf = (item) => view.picks.get(item.id) || booted();
@@ -1349,7 +1367,8 @@ export const page = {
     } else if (wanted === "release") {
       draw();
       askRelease(String(params.version || ""), { reinstall: Boolean(params.reinstall) });
-    } else {
+    } else if (wanted === "combine" && canCombine()) startCombine();
+    else {
       if (momentOpens()) view = { kind: "moment", asked: false };
       momentAsked = false;
       // Looked for without being asked only while that needs no password.

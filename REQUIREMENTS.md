@@ -179,11 +179,11 @@ the page before a restart also says who else is signed in.
 root held back, a copy or a combine cut short, a program that cannot be put back,
 a root whose checks failed, settings that hide a file of the release: each has a
 plain sentence and the button the app offers for it. Where recab's own text names
-a command it is shown under Output, never left out. Recipe's
-pause before a change into a root that lacks something of the booted one shows
-what each root has that the other lacks, and offers "Copy first" where a copy
-loses nothing, "Combine" where both have changes, and "Go on without the copy".
-The person at the page chooses; an agent has no way to give that answer.
+a command it is shown under Output, never left out. Recipe's pause before a change
+into a root that lacks something of the booted one shows what each root has that
+the other lacks. It offers "Copy first" where the other root is only behind,
+"Combine" where both have changes, and "Go on without the copy". The person at the
+page chooses; an agent has no way to give that answer.
 
 **REQ-11a. The difference is always shown.** An agent changes the open root, the
 person restarts into it, and later it is copied over the older one. So the page
@@ -206,6 +206,8 @@ where first, and asks which one to keep for what was changed in both.
 *Status:* implemented in source, for recab's status schema 13 only.
 *Verified:* on 2026-12-23 every state of the Recab app's stand-in, in a browser at
 1440 and 390 pixels, dark and light.
+On 2026-12-24 also Recipe's pause: each way on, a copy that is refused or stopped, and
+A and B changed or unreadable since.
 *Still pending:* the same with the real `recab` on an installed EmberOS.
 
 ## 6. Running work

@@ -33,17 +33,27 @@ the wording and of the commands; the requirements win where they disagree.
   output, and the result. Following a run reads that folder, so a run survives
   the browser being closed, recweb being stopped and the next start of recweb.
 
-When Recipe pauses because the other root still holds the previous system
-(`other_root_behind`, exit 21), the run's page says that nothing was changed
-and what that root lacks, and offers two ways on. **Copy first** runs
-`recab copy` and then the same change; the previous system in that root is then
-gone. **Go on without the copy** runs the same change with `--without-copy`.
-The change after a copy is started by the open page, not by the server: a copy
-that fails or is stopped, or a closed page, leaves it unmade. Before either way
-the page reads `recab status` again, and when that root no longer holds the
-previous system it repeats the plain change, so that Recipe looks afresh. The
-second way is the row argument `without_copy`, which recmcp's rows take only
-from a browser session of recweb, never from an agent.
+Recipe copies the running root over the other one by itself before a change, when
+the other one is only behind and recab is set to `before-change`. When the other
+root lacks something and nothing copies it, Recipe pauses (`other_root_behind`,
+exit 21): the run's page says that nothing was changed and what each root has that
+the other lacks. The ways on are the ones Recipe's facts allow:
+
+- **Copy first**, where the other root is only behind: `recab copy`, then the same
+  change. What that root held is then gone. The change after the copy is started
+  by the open page, not by the server: a copy that fails or is stopped, or a
+  closed page, leaves it unmade.
+- **Combine…**, where both have changes: the page before a combine. The person
+  makes the change again after it.
+- **Go on without the copy** runs the same change with `--without-copy`. That is
+  the row argument `without_copy`, which recmcp's rows take only from a browser
+  session of recweb, never from an agent.
+- Where neither a copy nor a combine is safe, Recipe's own suggestions and the page
+  A and B.
+
+Before a copy, or going on without one, the page reads `recab status` again. When A
+and B have changed since, it repeats the plain change, so that Recipe looks afresh;
+when recab cannot be read, it starts nothing.
 
 There is no embedded agent and no rule of its own. "Copy for agent" copies
 text; it does nothing else.
@@ -127,8 +137,9 @@ It prints the address to open. Without `RECWEB_ADMIN_HELPER`, turning on
 administrator access there starts root's helper as you, so that nothing for
 the whole system can be changed.
 
-`RECIPE_STANDIN_BEHIND=1`, with one `RECAB_STANDIN_STATE` file and
-`RECAB_STANDIN_SCENARIO=previous`, makes the stand-ins pause as described above.
+`RECIPE_STANDIN_BEHIND` (`behind`, `both` or `unknown`) makes the stand-in recipe
+pause as described above. Going on from there needs a stand-in recab whose state
+(`RECAB_STANDIN_STATE`) says the same of A and B.
 
 The stand-ins are `tools/gui/recipe/fixtures/recipe`, `tools/gui/recab/fixtures/recab`
 (and its `reboot`; its first lines list every state it can play) and

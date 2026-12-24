@@ -1,44 +1,56 @@
-// Recipe's pause: a change for everyone would go into an other root that still
-// holds the previous system, so Recipe changed nothing and ended with exit 21
-// and the class `other_root_behind`. The page says what differs and has the two
-// ways on; the person chooses. The desktop app does the same (pausePanel and
-// copyThenRepeat in gui/recipe).
+// Recipe's pause: a change for everyone would go into an other root that lacks
+// something of the running one, and nothing copies it first by itself, so Recipe
+// changed nothing and ended with exit 21 and the class `other_root_behind`. The
+// page says what each root has that the other lacks and offers the ways on that
+// Recipe's facts allow; the person chooses. The desktop app does the same
+// (pausePanel and copyThenRepeat in gui/recipe).
 
 import * as api from "../api.js";
 import { el } from "./dom.js";
 import { flash, go } from "./frame.js";
 import { button, panel } from "./panel.js";
+import { changeKey, changeName, changesOf, changeWords, readStatus } from "./roots.js";
 import { startRun } from "./run.js";
 import { quiet, refusalText } from "./words.js";
 
-// The most names one line shows, as Recipe's own text has it.
+// The most changes one line shows, as Recipe's own text has it.
 const SHOWN = 10;
 const AGAIN_MS = 5000;
 
-const shortList = (names) =>
-  names.length > SHOWN ? `${names.slice(0, SHOWN).join(", ")} and ${names.length - SHOWN} more` : names.join(", ");
+const listOf = (value) => (Array.isArray(value) ? value : []);
 
-// What the event says, one sentence for each line.
+function shortList(changes) {
+  const names = changes.slice(0, SHOWN).map((change) => `${changeName(change)} (${changeWords(change)})`);
+  if (changes.length > SHOWN) names.push(`and ${changes.length - SHOWN} more`);
+  return names.join("; ");
+}
+
+// What the facts say, one sentence for each line.
 function factLines(facts) {
-  const other = facts.other_root;
-  const running = facts.running_root;
-  const lines = [];
-  if (facts.release) lines.push(`Release: ${facts.release.other} in ${other}, ${facts.release.running} in ${running}`);
-  const different = (facts.different || []).map((one) => `${one.name} ${one.other} (${running} has ${one.running})`);
-  if (different.length) lines.push(`Different in ${other}: ${shortList(different)}`);
-  if ((facts.missing || []).length) lines.push(`Not in ${other}: ${shortList(facts.missing)}`);
-  const lost = lines.length > 0;
-  if ((facts.only_other || []).length) lines.push(`Only in ${other}: ${shortList(facts.only_other)}`);
-  const same = lines.length === 0;
-  lines.push(
-    facts.running_changed_by_hand
-      ? `${running} was also changed by hand; 'recab compare' lists every file.`
-      : "Files changed by hand are not checked here; 'recab compare' lists every file.",
-  );
-  if (facts.other_changed_by_hand) lines.push(`${other} was changed by hand too.`);
-  if (lost) lines.push(`If you change ${other} now and start it, you will not have these there.`);
-  else if (same) lines.push("Recipe's packages are the same in both.");
-  return lines;
+  const { other_root: other, running_root: running, relation } = facts;
+  const missing = listOf(facts.missing);
+  const own = listOf(facts.only_other);
+  return [
+    relation === "both"
+      ? `${running} and ${other} each have changes the other does not.`
+      : `${other} does not have everything ${running}, the one you are using, has.`,
+    missing.length ? `Only in ${running}: ${shortList(missing)}.` : "",
+    own.length ? `Only in ${other}: ${shortList(own)}.` : "",
+    relation === "unknown" ? "recab cannot tell how they compare, so there may be more." : "",
+    facts.by_hand_checked ? "" : "Changes made by hand were not looked for. The page A and B looks for them.",
+    `If you change ${other} now and start it, you will not have there what is only in ${running}.`,
+  ].filter(Boolean);
+}
+
+// Recipe's own ways on, from its message: what stands after "If you change …",
+// without the one that has a button here.
+function recipeWays(message) {
+  const lines = String(message || "")
+    .split("\n")
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
+  const from = lines.findIndex((line) => line.startsWith("If you change "));
+  return lines.slice(from + 1).filter((line) => !line.startsWith("Go on as it is:"));
 }
 
 // The result of a run that Recipe paused, or null for any other. `back` is the
@@ -46,48 +58,76 @@ function factLines(facts) {
 export function pausePanel({ code, failure, record, back }) {
   const facts = failure && failure.class === "other_root_behind" ? failure.other_root_behind : null;
   if (code !== 21 || !facts || typeof facts !== "object" || !record || !record.args) return null;
-  const other = facts.other_root;
-  const running = facts.running_root;
+  const { other_root: other, running_root: running } = facts;
   // An answer was for one pause: a repeated change asks again when it must.
   const { without_copy: _, ...args } = record.args;
   const change = { op: record.op, args };
+  const ways = facts.copy || facts.combine ? [] : recipeWays(failure.message);
   return panel(
     "Nothing was changed yet",
     { tone: "open" },
-    el("p", {}, `Root ${other} holds the previous system, not a copy of the running one (${running}).`),
     ...factLines(facts).map((line) => el("p", {}, line)),
-    el(
-      "p",
-      { class: "dim" },
-      `Copy first makes root ${other} a copy of root ${running}, then makes your change. The previous system in ${other} is then gone.`,
-    ),
+    facts.copy
+      ? el("p", { class: "dim" }, `Copy first makes ${other} a copy of ${running}, then makes your change. What ${other} holds now is then gone.`)
+      : null,
+    facts.combine
+      ? el("p", { class: "dim" }, `Combine keeps the changes of both in ${other}. Answer what it asks, then make your change again.`)
+      : null,
+    ways.length ? el("strong", {}, "What Recipe suggests") : null,
+    ...ways.map((line) => el("p", { class: "m" }, line)),
     el(
       "div",
       { class: "row" },
-      button("Copy first", { main: true, onPress: () => copyFirst(facts, change) }),
-      button("Go on without the copy", { onPress: () => goOn(facts, change) }),
+      facts.copy ? button("Copy first", { main: true, onPress: () => copyFirst(facts, change) }) : null,
+      facts.combine ? button("Combine…", { main: true, onPress: () => go("/roots?ask=combine") }) : null,
+      facts.copy || facts.combine ? null : el("a", { class: "b p", href: "#/roots" }, "See A and B"),
+      facts.go_on === "--without-copy" ? button("Go on without the copy", { onPress: () => goOn(facts, change) }) : null,
       el("a", { class: "b", href: `#${back}` }, "Back"),
     ),
   );
 }
 
 // A paused run stays in the list of runs, and the roots may have changed since:
-// what the panel says is asked for only while it is still true. False when it
-// is known not to be.
-async function stillSo(facts) {
-  const status = await quiet(api.ask("recab.status"));
-  if (!status || !status.other || !status.other_holds) return true;
-  return status.other === facts.other_root && status.other_holds === "previous";
+// what the panel says is asked for only while it is still true. The status now,
+// and whether the facts still hold; null when recab could not be read, and then
+// nothing is started.
+async function rootsNow(facts) {
+  const { status } = readStatus(await quiet(api.ask("recab.status")));
+  if (!status) {
+    flash("recab could not be read, so it is not known how A and B are now. Nothing was started. Try again.");
+    return null;
+  }
+  const same =
+    status.other === facts.other_root &&
+    status.booted === facts.running_root &&
+    status.relation === facts.relation &&
+    status.booted_is_default !== false &&
+    !status.unfinished;
+  return { status, same };
 }
 
 // Then the change is made as it was asked for: Recipe looks at the roots again
 // and pauses again when there is something to say.
 async function askAgain(change) {
-  if (await startRun(change.op, change.args)) flash("The two roots have changed since. Recipe looked at them again.");
+  if (await startRun(change.op, change.args)) flash("A and B have changed since. Recipe looked at them again.");
 }
 
+const keysOf = (changes) => changes.map(changeKey).sort().join("\n");
+
 async function goOn(facts, change) {
-  if (!(await stillSo(facts))) return askAgain(change);
+  const now = await rootsNow(facts);
+  if (!now) return undefined;
+  const { status } = now;
+  // Then the change begins with the copy, whatever was answered here.
+  if (status.relation === "behind" && (status.copy_when || {}).mode !== "days") {
+    flash(`${status.booted} is now copied to ${status.other} right before every change. Choose another moment on the page A and B first. Nothing was started.`);
+    return undefined;
+  }
+  // The answer was about what the panel lists.
+  const listed =
+    keysOf(changesOf(status, status.booted)) === keysOf(listOf(facts.missing)) &&
+    keysOf(changesOf(status, status.other)) === keysOf(listOf(facts.only_other));
+  if (!now.same || !listed) return askAgain(change);
   return startRun(change.op, { ...change.args, without_copy: true });
 }
 
@@ -103,7 +143,9 @@ window.addEventListener("run-stop", (event) => {
 });
 
 async function copyFirst(facts, change) {
-  if (!(await stillSo(facts))) return askAgain(change);
+  const now = await rootsNow(facts);
+  if (!now) return undefined;
+  if (!now.same) return askAgain(change);
   let answer;
   try {
     answer = await api.change("recab.copy", {});
@@ -182,7 +224,7 @@ export function copyAbout(record) {
   chain.about = el(
     "span",
     {},
-    `The previous system in root ${chain.other} is replaced. Your change starts when the copy is done; keep this browser page open until then.`,
+    `What ${chain.other} holds now is replaced. Your change starts when the copy is done; keep this browser page open until then.`,
   );
   return chain.about;
 }

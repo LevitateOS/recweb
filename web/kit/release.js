@@ -54,7 +54,7 @@ import {
   startsNext,
   withoutCommands,
 } from "./roots.js";
-import { adminLine } from "./shell.js";
+import { adminLine, afterRun, runAbout } from "./shell.js";
 import { bar, sequence } from "./steps.js";
 import { bytes, cap, eventLine, list as namesOf, plain, quiet, refusalText, when } from "./words.js";
 import { go, flash, setStatus } from "./frame.js";
@@ -438,7 +438,7 @@ export async function whatRunSaid(id) {
 
 // The roots of a run whose letters are not known: it is of an earlier start, and
 // which of the two was used then is not in it.
-const UNNAMED = { booted: "the system that ran", other: "the other one" };
+const UNNAMED = { booted: "the root that ran", other: "the other root" };
 
 export function rootsRunWords(run, { booted, other }) {
   const again = Boolean(run.args && run.args.reinstall);
@@ -506,11 +506,15 @@ export function writeRun(id, record) {
     parts.work = el("section", { class: "panel" }, parts.steps, parts.progress, parts.notes);
     parts.output = el("pre", { class: "code", tabindex: "0", "aria-label": "Output" });
     parts.verdict = el("div", { class: "stack" });
+    // A copy can have a change that waits for it (kit/behind.js).
+    const about = state.outcome ? "" : runAbout(record);
     host.replaceChildren(
       ...[
         head(title, subtitle),
+        about ? say(about, "dim") : null,
         state.outcome ? null : el("div", { class: "row" }, parts.stop, parts.stopNote),
         parts.verdict,
+        state.outcome ? afterRun(record, state.ended) : null,
         parts.work,
         el("div", { class: "row" }, el("h2", {}, "Output"), el("span", { class: "sp" }), copyForAgent(forAgent)),
         parts.output,
@@ -604,6 +608,8 @@ export function writeRun(id, record) {
     if (state.stopping || state.outcome || !canStop()) return;
     state.stopping = true;
     updateStop();
+    // Asked is enough for what waits on this run, also when it ended first.
+    window.dispatchEvent(new CustomEvent("run-stop", { detail: { id } }));
     try {
       await stop(id);
     } catch (error) {
@@ -975,6 +981,7 @@ export function writeRun(id, record) {
     if (outcome === "failed") state.lines.push(...reason().split("\n").filter((line) => !state.lines.some((one) => one.includes(line))));
     state.outcome = outcome;
     draw();
+    window.dispatchEvent(new CustomEvent("run-end", { detail: { id, end: state.ended } }));
   })();
 
   return host;
