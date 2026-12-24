@@ -66,10 +66,11 @@ export function serviceName(unit) {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-// The booted root is not the one that starts next, and the other one can be
-// started: until the booted one is kept, recab writes nothing into the other.
+// The booted root is not the one that starts next.
 export const notDefault = (status) => status.booted_is_default === false;
-export const waitsForKeep = (status) => notDefault(status) && status.other_bootable === true;
+
+// A copy that was cut off, which running it again finishes.
+export const copyUnfinished = (status) => Boolean(status.unfinished) && status.unfinished !== "recipe";
 
 export const startsNext = (status) => status.next_boot_once || status.boot_default || "";
 
@@ -81,7 +82,7 @@ export const goesBackByItself = (other, booted) =>
 const COMMAND = new RegExp(
   [
     "['`](recab|recipe|recupdate)\\b",
-    "\\brecab (status|changes|copy|combine|keep|boot-other|update|compare|settings)\\b",
+    "\\brecab (status|changes|copy|keep|boot-other|update|compare|settings)\\b",
     "(^|\\s|')--[a-z]",
   ].join("|"),
 );
@@ -102,8 +103,6 @@ export const eachWithoutCommands = (lines) => listed(lines).map(withoutCommands)
 
 // recab's refusals (exit 21), told apart by its words as client.cpp does.
 const refusedWith = (words) => (code, text) => Number(code) === 21 && String(text).includes(words);
-export const refusedForKeep = refusedWith("recab keep");
-export const refusedForChanges = refusedWith("--discard-changes");
 export const refusedForHealth = refusedWith("--unchecked");
 
 // What a restart into `starts` would leave behind, for the page before a
@@ -156,14 +155,14 @@ function lane({ letter, booted, note, side, warn, full, ring }) {
 }
 
 // The two bands, A above B. They touch when A and B are the same and part when
-// they differ, with a dot for each change. `combine`, on the page before a
-// combine, is the number of changes of each kind the other root will have:
+// they differ, with a dot for each change. `after`, on the page before a copy,
+// is the number of changes of each kind the other root will have:
 // { full, ring }.
-export function bands(status, combine = null) {
+export function bands(status, after = null) {
   const { booted, other } = status;
   const mine = changesOf(status, booted).length;
   const its = changesOf(status, other).length;
-  const unfinished = status.other_bootable === false || status.unfinished === "combine";
+  const unfinished = status.other_bootable === false || copyUnfinished(status);
   const apart = unfinished || mine > 0 || its > 0;
   const own = (count) => (mine && its ? `${changesWords(count)} of its own` : changesWords(count));
 
@@ -180,7 +179,7 @@ export function bands(status, combine = null) {
   if (unfinished) Object.assign(there, { note: "Cannot be started yet", side: "Not finished", warn: true });
   else {
     there.note = mine ? "The system from before" : "Changes go in here";
-    if (combine) Object.assign(there, combine, { side: "Will have all of this" });
+    if (after) Object.assign(there, after, { side: "Will have all of this" });
     else {
       there.ring = its;
       there.side = its ? own(its) : mine ? `Missing ${changesWords(mine)}` : "";

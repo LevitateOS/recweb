@@ -18,7 +18,7 @@ import {
   notDefault,
   readStatus,
   serviceName,
-  waitsForKeep,
+  copyUnfinished,
   withoutCommands,
 } from "../kit/roots.js";
 import { bar } from "../kit/steps.js";
@@ -134,13 +134,9 @@ function recabRow(status) {
   }
   // A start that is still running may still make it the default by itself.
   if (notDefault(status) && !["starting", "restarting"].includes(status.startup)) {
-    const waits = waitsForKeep(status) ? ` Nothing is written into ${O} before ${B} is kept.` : "";
-    return need(`The next start does not use ${B}`, `It goes back to ${status.boot_default || O}, unless you keep ${B}.${waits}`);
+    return need(`The next start does not use ${B}`, `It goes back to ${status.boot_default || O}, unless you keep ${B}.`);
   }
-  if (status.unfinished === "combine") {
-    return need(`Combining into ${O} did not finish`, `The changes of ${O} are saved. ${O} cannot be started until this is finished.`);
-  }
-  if (status.other_bootable === false) {
+  if (copyUnfinished(status) || status.other_bootable === false) {
     return need(`${O} is not finished`, `${O} cannot be started. Copy ${B} to ${O} to finish it.`);
   }
   const aside = status.settings_set_aside;
@@ -167,7 +163,9 @@ function recabRow(status) {
   if (its.length && changesOf(status, B).length) {
     return need(
       "A and B each have changes the other does not",
-      holdsRelease(its) ? `${O} holds another release. To combine them, start ${O} and combine there.` : "Combine them to lose nothing.",
+      holdsRelease(its)
+        ? `${O} holds another release, waiting to be started. Copying ${B} to ${O} removes that release.`
+        : `Copying ${B} to ${O} can keep what only ${O} has.`,
     );
   }
   if (its.length) return need(`${O} has ${changesWords(its.length)} to try`, `Restart to use ${O}. ${goesBackByItself(O, B)}`);

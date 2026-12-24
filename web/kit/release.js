@@ -25,8 +25,8 @@
 //              the note is said and the install button is not offered
 //
 // writeRun(id, record)
-//   The page of a run that writes a root: a copy, a combine or a release
-//   (`recab copy`, `recab combine`, `recab update`, `recupdate apply`): the steps
+//   The page of a run that writes a root: a copy or a release
+//   (`recab copy`, `recab update`, `recupdate apply`): the steps
 //   as they come, Stop, the output, and the result with its way on. `record` is
 //   the run's run.json, as /api/runs says it.
 //
@@ -46,15 +46,14 @@ import { button, copyForAgent, head, panel, problem, say, stack } from "./panel.
 import { before } from "./before.js";
 import { backOf, drawOwn, startRun, track } from "./run.js";
 import {
+  changesOf,
   goesBackByItself,
   missingWords,
   namesCommand,
-  refusedForChanges,
-  refusedForKeep,
   startsNext,
   withoutCommands,
 } from "./roots.js";
-import { adminLine, afterRun, runAbout } from "./shell.js";
+import { adminLine } from "./shell.js";
 import { bar, sequence } from "./steps.js";
 import { bytes, cap, eventLine, list as namesOf, plain, quiet, refusalText, when } from "./words.js";
 import { go, flash, setStatus } from "./frame.js";
@@ -63,7 +62,7 @@ import { go, flash, setStatus } from "./frame.js";
 const CHANNEL_HELP = "https://levitateos.org/security/channel";
 
 // What writes a root has its own page; every other run is drawn by the kit's run.js.
-drawOwn((op) => /^recab\.(copy|combine|update)$/.test(op) || op === "release.apply", writeRun);
+drawOwn((op) => /^recab\.(copy|update)$/.test(op) || op === "release.apply", writeRun);
 
 // ------------------------------------------------------------- the words
 
@@ -444,9 +443,7 @@ export function rootsRunWords(run, { booted, other }) {
   const again = Boolean(run.args && run.args.reinstall);
   switch (run.op) {
     case "recab.copy":
-      return { title: `Copying ${booted} to ${other}`, after: "Then both are the same." };
-    case "recab.combine":
-      return { title: `Combining into ${other}`, after: `Then the changes of ${other} go back on top.` };
+      return { title: `Copying ${booted} to ${other}`, after: "" };
     default:
       return {
         title: again ? `Reinstalling the release in ${other}` : `Putting the newest release in ${other}`,
@@ -466,7 +463,7 @@ export function writeRun(id, record) {
     status: null,
     version: "",
     // { id, n, of, text, state } each: `recab update` and `recupdate` number their steps as they
-    // come; `recab copy` and `recab combine` name them all first.
+    // come; `recab copy` names them all first.
     steps: [],
     notes: [],
     lines: [],
@@ -493,7 +490,7 @@ export function writeRun(id, record) {
     const { title, after } = rootsRunWords(record, state.names);
     return state.outcome
       ? [title, ""]
-      : [title, `You can keep using ${booted}. ${cap(other)} cannot be started until this is finished. ${after}`];
+      : [title, `You can keep using ${booted}. ${cap(other)} cannot be started until this is finished. ${after}`.trim()];
   }
 
   function draw() {
@@ -506,15 +503,11 @@ export function writeRun(id, record) {
     parts.work = el("section", { class: "panel" }, parts.steps, parts.progress, parts.notes);
     parts.output = el("pre", { class: "code", tabindex: "0", "aria-label": "Output" });
     parts.verdict = el("div", { class: "stack" });
-    // A copy can have a change that waits for it (kit/behind.js).
-    const about = state.outcome ? "" : runAbout(record);
     host.replaceChildren(
       ...[
         head(title, subtitle),
-        about ? say(about, "dim") : null,
         state.outcome ? null : el("div", { class: "row" }, parts.stop, parts.stopNote),
         parts.verdict,
-        state.outcome ? afterRun(record, state.ended) : null,
         parts.work,
         el("div", { class: "row" }, el("h2", {}, "Output"), el("span", { class: "sp" }), copyForAgent(forAgent)),
         parts.output,
@@ -728,7 +721,7 @@ export function writeRun(id, record) {
     const failed = state.failed || {};
     if (failed.class === "stopped" || Number(failed.code) === 23 || Number(end.code) === 23) return "stopped";
     if (none(end.code) || Number(end.code) !== 0) return "failed";
-    if (op === "recab.copy" || op === "recab.combine") return "done";
+    if (op === "recab.copy") return "done";
     if (!state.done) return "failed";
     return state.done.up_to_date ? "up-to-date" : "done";
   }
@@ -821,41 +814,42 @@ export function writeRun(id, record) {
     }
   }
 
-  // The programs a combine could not put back, of the ones its page named.
-  function leftBehind() {
-    let known = [];
+  // What the page A and B noted before it started the copy.
+  function noted() {
     try {
-      known = JSON.parse(sessionStorage.getItem("recweb.combined") || "[]");
+      return JSON.parse(sessionStorage.getItem("recweb.copy") || "null") || {};
     } catch {
-      known = [];
+      return {};
     }
+  }
+
+  // The programs a copy could not put back, of the ones that page named.
+  function leftBehind() {
+    const known = noted().programs;
     const text = reason();
     return (Array.isArray(known) ? known : []).filter((one) => one && one.id && one.name && text.includes(one.name));
   }
 
-  const finishCombining = (main) => button("Finish combining", { main, onPress: () => startRun("recab.combine", {}) });
+  const finishCopying = (main) => button("Finish copying", { main, onPress: () => startRun("recab.copy", {}) });
 
   function rootsResult() {
     const { booted, other } = state.names;
     const O = cap(other);
     const B = cap(booted);
     const untouched = `${B}${state.names === UNNAMED ? "" : ", which you are using,"} was not changed.`;
-    const named = op === "recab.copy" ? "The copy" : op === "recab.combine" ? "Combining" : "The update";
-    const half = state.status && state.status.unfinished === "combine";
+    const named = op === "recab.copy" ? "The copy" : "The update";
+    const half = state.status && state.status.unfinished && state.status.unfinished !== "recipe";
 
     if (state.outcome === "done" && op === "recab.copy") {
+      const kept = state.status ? changesOf(state.status, state.status.other).length : 0;
       return {
-        title: `${O} is a copy of ${booted}`,
+        title: `${B} is copied to ${other}`,
         tone: "ready",
-        lines: [`Both are the same now. The next change goes into ${other}.`],
-        actions: [],
-      };
-    }
-    if (state.outcome === "done" && op === "recab.combine") {
-      return {
-        title: `${O} has the changes of both`,
-        tone: "ready",
-        lines: [`${B} was not changed. Go back to see what ${other} has, and to restart into it. ${goesBackByItself(other, booted)}`],
+        lines: [
+          kept ? `${O} kept its own changes.` : "",
+          noted().release ? `The release that was waiting in ${other} was removed. “Check for updates” puts it in again.` : "",
+          `The next change goes into ${other}.`,
+        ],
         actions: [],
       };
     }
@@ -888,50 +882,40 @@ export function writeRun(id, record) {
         title: state.outcome === "cut" ? "This run was cut off" : "It was stopped",
         tone: state.outcome === "cut" ? "wrong" : "plain",
         lines: half
-          ? [first, `Combining into ${other} did not finish. Its changes are saved. ${untouched}`]
+          ? [first, `${O} was not finished. ${untouched}`]
           : [first, `${untouched} Go back to see how ${other} is.`],
-        actions: half ? [finishCombining(true)] : [],
+        actions: half ? [finishCopying(true)] : [],
       };
     }
     // A program could not be put back (exit 22): the booted root's answer leaves it out.
-    if (op === "recab.combine" && code() === 22) {
+    if (op === "recab.copy" && code() === 22) {
       const left = state.status ? leftBehind() : [];
       const root = `take_${String(booted).toLowerCase()}`;
       return {
-        title: "Combining stopped",
+        title: "The copy stopped",
         tone: "wrong",
         lines: [
           `${left.length ? namesOf(left.map((one) => one.name)) : "A program"} could not be put back into ${other}, so ${other} cannot be started yet. Its changes are saved.`,
           untouched,
-          `${left.length ? "Leaving it out finishes without it. " : ""}“Finish combining” tries again. What recab said is under Output.`,
+          `${left.length ? "Leaving it out finishes without it. " : ""}“Finish copying” tries again. What recab said is under Output.`,
         ],
         actions: [
-          ...left.map((one) => button(`Leave out ${one.name}`, { onPress: () => startRun("recab.combine", { [root]: [one.id] }) })),
-          finishCombining(true),
+          ...left.map((one) => button(`Leave out ${one.name}`, { onPress: () => startRun("recab.copy", { [root]: [one.id] }) })),
+          finishCopying(true),
         ],
       };
     }
     const why = reason();
-    const forKeep = refusedForKeep(code(), why);
-    const forChanges = refusedForChanges(code(), why);
-    const words = forKeep
-      ? `Nothing is written into ${other} before ${booted} is kept.`
-      : forChanges
-        ? `${O} has changes that ${booted} does not have, so nothing was written.`
+    // A clash that was not asked about when this was started.
+    const words =
+      code() === 21 && why.includes("--take")
+        ? "A and B changed the same thing differently, so nothing was written. Try again to choose which to keep."
         : `${cap(withoutCommands(why)) || "recab did not go on."}${namesCommand(why) ? " What recab said is under Output." : ""}`;
-    const actions = [];
-    if (forKeep) actions.push(button(`Keep ${booted}…`, { main: true, onPress: () => go("/roots?ask=keep") }));
-    else if (forChanges) {
-      const again = record.args && record.args.reinstall ? "&reinstall=1" : "";
-      actions.push(
-        button("Discard the changes…", { onPress: () => go(op === "recab.update" ? `/roots?ask=release${again}` : "/roots?ask=drop") }),
-      );
-    }
     return {
       title: `${named} stopped`,
       tone: "wrong",
-      lines: [words, forKeep || forChanges ? untouched : `${untouched} Go back and try again, or copy this for your agent.`],
-      actions,
+      lines: [words, `${untouched} Go back and try again, or copy this for your agent.`],
+      actions: [],
     };
   }
 

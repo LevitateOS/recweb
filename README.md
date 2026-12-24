@@ -21,9 +21,9 @@ the wording and of the commands; the requirements win where they disagree.
   locked, and the open one, which takes the changes. The page says how they
   differ since they were last the same, change by change, files changed by hand
   included, and offers what fits: restart into the other one to try its changes,
-  copy, undo, combine when each has changes of its own, choose when the older one
-  is copied, keep, put a release in, and the settings both use. Before a start of
-  an older one it lists what would be missing.
+  copy the booted one into it, keep, put a release in, and the settings both use.
+  **Copy** keeps what the other one has of its own and asks only about what both
+  changed. Before a start of an older one it lists what would be missing.
 - **Updater** (`recupdate`, one-root systems) — the installed release, the
   daily check's answer, checking, installing, finishing an interrupted or only
   partly installed release and restarting.
@@ -32,28 +32,6 @@ the wording and of the commands; the requirements win where they disagree.
 - Every change is a run with its own folder: plan and progress, Stop, the
   output, and the result. Following a run reads that folder, so a run survives
   the browser being closed, recweb being stopped and the next start of recweb.
-
-Recipe copies the running root over the other one by itself before a change, when
-the other one is only behind and recab is set to `before-change`. When the other
-root lacks something and nothing copies it, Recipe pauses (`other_root_behind`,
-exit 21): the run's page says that nothing was changed and what each root has that
-the other lacks. The ways on are the ones Recipe's facts allow:
-
-- **Copy first**, where the other root is only behind: `recab copy`, then the same
-  change. What that root held is then gone. The change after the copy is started
-  by the open page, not by the server: a copy that fails or is stopped, or a
-  closed page, leaves it unmade.
-- **Combine…**, where both have changes: the page before a combine. The person
-  makes the change again after it.
-- **Go on without the copy** runs the same change with `--without-copy`. That is
-  the row argument `without_copy`, which recmcp's rows take only from a browser
-  session of recweb, never from an agent.
-- Where neither a copy nor a combine is safe, Recipe's own suggestions and the page
-  A and B.
-
-Before a copy, or going on without one, the page reads `recab status` again. When A
-and B have changed since, it repeats the plain change, so that Recipe looks afresh;
-when recab cannot be read, it starts nothing.
 
 There is no embedded agent and no rule of its own. "Copy for agent" copies
 text; it does nothing else.
@@ -136,10 +114,6 @@ cargo build -p recweb -p levitate-recipe && RECWEB_RECIPE=$PWD/target/debug/reci
 It prints the address to open. Without `RECWEB_ADMIN_HELPER`, turning on
 administrator access there starts root's helper as you, so that nothing for
 the whole system can be changed.
-
-`RECIPE_STANDIN_BEHIND` (`behind`, `both` or `unknown`) makes the stand-in recipe
-pause as described above. Going on from there needs a stand-in recab whose state
-(`RECAB_STANDIN_STATE`) says the same of A and B.
 
 The stand-ins are `tools/gui/recipe/fixtures/recipe`, `tools/gui/recab/fixtures/recab`
 (and its `reboot`; its first lines list every state it can play) and

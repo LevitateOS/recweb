@@ -4,9 +4,10 @@
 // every state of `gui/recab/fixtures/recab` has its page here.
 //
 // Two things are other than in the app, because this is a page and often of a
-// computer far away: whatever overwrites or restarts has a page before it with
-// what happens and the command, and the page before a restart says who is
-// signed in and that this page waits for the server.
+// computer far away: a release, a restart and the other changes but the copy
+// have a page before them with what happens and the command, and the page
+// before a restart says who is signed in and that this page waits for the
+// server.
 
 import { ask, askAsAdmin, change, hello, runs } from "../api.js";
 import { el } from "../kit/dom.js";
@@ -29,6 +30,7 @@ import {
   changeRow,
   changesOf,
   changesWords,
+  copyUnfinished,
   eachWithoutCommands,
   fileLines,
   goesBackByItself,
@@ -40,7 +42,6 @@ import {
   serviceName,
   startsNext,
   waiting,
-  waitsForKeep,
   withoutCommands,
 } from "../kit/roots.js";
 import { adminLine } from "../kit/shell.js";
@@ -54,9 +55,9 @@ const row = (...children) => el("div", { class: "row" }, ...children);
 let data = null;
 let root = null;
 
-// What the page shows: "list" (A and B), "moment" (when to copy), "combine"
-// (its plan), "warn" (what would be missing or lost), or "question" (a page
-// that nothing redraws).
+// What the page shows: "list" (A and B), "copy" (what both changed, before a
+// copy or a release), "warn" (what would be missing), or
+// "question" (a page that nothing redraws).
 let view = { kind: "list" };
 
 // The search for changes made by hand: "idle", "running", "declined" (no
@@ -66,10 +67,6 @@ let look = { state: "idle", said: "", done: null };
 let full = new Map();
 // The groups whose files are shown.
 let open = new Set();
-// The choice of when to copy, before "OK".
-let moment = "";
-// The person asked to choose the moment, or kept the booted root just now.
-let momentAsked = false;
 
 const status = () => data.status;
 const booted = () => data.status.booted;
@@ -88,8 +85,7 @@ function put(...children) {
 function draw() {
   if (!data.status) drawProblem();
   else if (view.kind === "warn") drawWarning();
-  else if (view.kind === "combine") drawCombine();
-  else if (view.kind === "moment") drawMoment();
+  else if (view.kind === "copy") drawChoice();
   else if (view.kind === "list") drawList();
 }
 
@@ -201,10 +197,8 @@ function stateNow() {
   const O = other();
   const here = mine();
   const there = its();
-  const off = waitsForKeep(s);
   const startOlder = (main) => button(`Start ${O}…`, { main, onPress: () => warn("start") });
-  const copyOver = (main) => button(`Copy ${B} over ${O}…`, { main, off, onPress: () => warn("drop") });
-  const copyNow = (words) => button(words, { main: true, off, onPress: () => askCopy() });
+  const copy = (main) => button(`Copy ${B} to ${O}`, { main, onPress: () => startCopy() });
 
   if (data.going) {
     return {
@@ -232,6 +226,7 @@ function stateNow() {
         }),
       ],
       actions: [
+        copy(false),
         button(`Keep ${B}`, { onPress: () => askKeep() }),
         button(`Restart into ${O}`, { main: true, onPress: () => askRestartInto({ pick: false }) }),
       ],
@@ -241,33 +236,24 @@ function stateNow() {
   const notices = noticesNow();
   const untouched = `${O} cannot be started until this is finished. ${B}, which you are using, is untouched.`;
 
-  if (s.unfinished === "combine") {
-    return {
-      title: `Combining into ${O} did not finish`,
-      body: `Finish it, or give it up by copying ${B} over ${O}.`,
-      notices: [notice(`The changes of ${O} are saved`, [untouched]), ...notices],
-      actions: [copyOver(false), button("Finish combining", { main: true, off, onPress: () => askFinishCombine() })],
-    };
-  }
-  if (s.other_bootable === false) {
+  if (copyUnfinished(s) || s.other_bootable === false) {
     const what = s.unfinished === "recipe" ? "A change" : "A copy or update";
     return {
       title: `${O} is not finished`,
       body: `Copy ${B} to ${O} to finish it.`,
       notices: [notice(`${what} into ${O} did not finish`, [untouched]), ...notices],
-      actions: [copyNow(`Copy ${B} to ${O} now`)],
+      actions: [copy(true)],
     };
   }
   if (s.relation === "unknown") {
+    const why = unknownWhy();
     return {
       title: "recab cannot tell how A and B compare",
-      body: `${unknownWhy()} ${
-        there.length
-          ? `What it knows to be only in ${O} is listed below. Look at that first: copying ${B} over ${O} drops it.`
-          : `Copying ${B} over ${O} drops what only ${O} has, and recab cannot list that. Look at the files of ${O} first.`
-      }`,
+      body:
+        why ||
+        `There is no record yet of when they were last the same. Copy ${B} to ${O} once, and recab can tell from then on.`,
       notices,
-      actions: [startOlder(false), copyOver(true)],
+      actions: [startOlder(false), copy(true)],
     };
   }
   if (!here.length && !there.length) {
@@ -276,7 +262,7 @@ function stateNow() {
         title: `Looking at ${O}`,
         body: `recab compares the files of ${O} with how they were when A and B were last the same.`,
         notices,
-        actions: [],
+        actions: [copy(false)],
       };
     }
     return {
@@ -286,22 +272,17 @@ function stateNow() {
       empty: s.by_hand_checked
         ? `Ask your AI for a change, or change files in ${O} yourself. Whatever is different shows up here.`
         : "",
-      actions: [button(`Put the newest release in ${O}`, { main: true, off, onPress: () => askRelease("") })],
+      actions: [copy(false), button(`Put the newest release in ${O}`, { main: true, onPress: () => askRelease("") })],
     };
   }
   if (here.length && there.length) {
-    const release = holdsRelease(there);
     return {
       title: "A and B each have changes the other does not",
-      body: release
-        ? `${O} holds another release. To combine them, start ${O} and combine there.`
-        : `${O} was changed before it was made the same as ${B}. Combine them to lose nothing.`,
+      body: holdsRelease(there)
+        ? `${O} holds another release, waiting to be started. Copying ${B} to ${O} removes that release.`
+        : `Copying ${B} to ${O} can keep what only ${O} has.`,
       notices,
-      actions: [
-        copyOver(false),
-        startOlder(release),
-        release ? null : button("Combine them…", { main: true, off, onPress: () => startCombine() }),
-      ].filter(Boolean),
+      actions: [startOlder(false), copy(true)],
     };
   }
   if (there.length) {
@@ -309,52 +290,27 @@ function stateNow() {
       title: `${O} has ${changesWords(there.length)} to try`,
       body: `Restart to use ${O}. ${goesBackByItself(O, B)}`,
       notices,
-      actions: [
-        button("Undo the changes…", { off, onPress: () => warn("drop") }),
-        button(`Restart into ${O}`, { main: true, onPress: () => askRestartInto({ pick: true }) }),
-      ],
+      actions: [copy(false), button(`Restart into ${O}`, { main: true, onPress: () => askRestartInto({ pick: true }) })],
     };
   }
   return {
     title: `${O} is older than ${B}`,
-    body: `It is your way back. ${copyMoment()}`,
+    body: `It is your way back, until you copy ${B} to it.`,
     notices,
-    actions: [
-      startOlder(false),
-      button("Choose another moment…", {
-        onPress: () => {
-          view = { kind: "moment", asked: true };
-          moment = "";
-          draw();
-        },
-      }),
-      copyNow(`Copy ${B} to ${O} now`),
-    ],
+    actions: [startOlder(false), copy(true)],
   };
 }
 
 // Why recab cannot tell how A and B compare: no record of the last copy, or a
-// root that cannot be read. Its commands are what the buttons here do.
+// root that cannot be read. "" when recab gave no reason.
 // recab's note for an unfinished change names a command to run again, which this page does not show.
 const unknownWhy = () =>
-  status().unfinished === "recipe"
-    ? `A change into ${other()} did not finish.`
-    : withoutCommands(status().relation_note) || "recab did not say why.";
-
-// When the booted root is copied over the older one.
-function copyMoment() {
-  const when = status().copy_when || {};
-  if (when.mode !== "days") return `${booted()} is copied to it right before the next change.`;
-  const due = Date.parse(when.due || "");
-  const days = Number.isFinite(due) ? Math.max(1, Math.ceil((due - Date.now()) / 86400000)) : Number(when.days) || 1;
-  return `In ${days === 1 ? "1 day" : `${days} days`}, ${booted()} is copied to it.`;
-}
+  status().unfinished === "recipe" ? `A change into ${other()} did not finish.` : withoutCommands(status().relation_note);
 
 function noticesNow() {
   const s = status();
   const B = booted();
   const O = other();
-  const keepFirst = waitsForKeep(s);
   const all = [];
   const aside = s.settings_set_aside;
   if (aside && aside.fstab) {
@@ -368,18 +324,17 @@ function noticesNow() {
   if ((s.unfinished === "recipe" && s.other_bootable) || (!s.unfinished && s.other_writing)) {
     all.push(
       notice(`A change into ${O} is not finished`, [
-        `Recipe is still writing into ${O}, or was interrupted. What it wrote stays; copying ${B} to ${O} overwrites it.`,
+        `Recipe is still writing into ${O}, or was interrupted. Wait for it, or ask for the change again.`,
       ]),
     );
   }
   if (s.other_healthy === false) {
     const problems = eachWithoutCommands(s.other_problems);
     all.push(
-      notice(
-        `${O} should not be started`,
-        [...(problems.length ? problems : ["The checks at this start found a problem."]), `Copying ${B} to ${O} fixes this.`],
-        { actions: [button(`Copy ${B} to ${O}…`, { off: keepFirst, onPress: () => warn("drop") })] },
-      ),
+      notice(`${O} should not be started`, [
+        ...(problems.length ? problems : ["The checks at this start found a problem."]),
+        `Copying ${B} to ${O} may fix this.`,
+      ]),
     );
   }
   const notes = eachWithoutCommands(s.other_notes);
@@ -389,12 +344,7 @@ function noticesNow() {
     all.push(
       notice(
         starting ? `${B} is still starting` : `The next start does not use ${B}`,
-        [
-          starting
-            ? "When it has started well it stays. You can also keep it now."
-            : `It goes back to ${s.boot_default || O}, unless you keep ${B}.`,
-          `Nothing is written into ${O} before ${B} is kept.`,
-        ],
+        [starting ? "When it has started well it stays. You can also keep it now." : `It goes back to ${s.boot_default || O}, unless you keep ${B}.`],
         { actions: [button(`Keep ${B}`, { onPress: () => askKeep() })] },
       ),
     );
@@ -489,11 +439,10 @@ async function afterLooking() {
 
 // ---------------------------------------------------------------- the warning
 
-// What would be missing ("start") or lost ("drop": a copy over the other root;
-// "release": a release, which begins with that copy) is looked for again, and
-// nothing but Cancel works before that list is complete.
-function warn(what, more = {}) {
-  view = { kind: "warn", what, ...more };
+// What would be missing is looked for again, and nothing but Cancel works
+// before that list is complete.
+function warn(what) {
+  view = { kind: "warn", what };
   if (status().other_bootable) {
     if (look.state !== "running") startLook();
   } else {
@@ -507,64 +456,20 @@ function drawWarning() {
   const s = status();
   const B = booted();
   const O = other();
-  const starting = view.what === "start";
-  const release = view.what === "release";
-  const listed = starting ? mine() : its();
+  const listed = mine();
   const looking = look.state === "running";
   const failed = look.state === "declined" || look.state === "failed";
   const off = looking || failed;
-  let title;
-  let body;
-  let command = "";
-  const actions = [];
-
-  if (starting) {
-    const fork = mine().length > 0 && its().length > 0;
-    title = s.relation === "unknown" ? `${O} may be older than ${B}` : `${O} is older than ${B}`;
-    body = listed.length
-      ? `These are in ${B}, but not in ${O}. If you start ${O} now, you will not have them until you go back to ${B}.`
-      : s.relation === "unknown"
-        ? `recab cannot list what ${O} lacks. ${unknownWhy()}`
-        : `If you start ${O} now, you use it until you go back to ${B}.`;
-    const first = fork
-      ? holdsRelease(its())
-        ? null // combining is done after the start
-        : button("Combine them first…", { main: true, off: off || waitsForKeep(s), onPress: () => startCombine() })
-      : s.relation === "unknown"
-        ? button(`Copy ${B} over ${O} first…`, { main: true, off: off || waitsForKeep(s), onPress: () => warn("drop") })
-        : button(`Copy ${B} to ${O} first`, { main: true, off: off || waitsForKeep(s), onPress: () => askCopy() });
-    actions.push(button(`Start the older ${O}`, { off, onPress: () => askRestartInto({ pick: true, older: true }) }), first);
-  } else {
-    title = `${O} loses its own changes`;
-    body = release
-      ? `${O} is copied from ${B} before the release goes in. These are gone from ${O} afterwards.`
-      : s.unfinished === "combine"
-        ? `The combine is given up. The changes of ${O} that were saved for it are gone, and ${O} becomes the same as ${B}.`
-        : `${O} becomes the same as ${B}. These are gone from ${O} afterwards.`;
-    if (listed.length && s.relation === "unknown") {
-      body += ` There may be more that only ${O} has. ${unknownWhy()}`;
-    } else if (!listed.length && !looking && s.unfinished !== "combine") {
-      if (s.relation === "unknown") {
-        body = `${O} becomes the same as ${B}. What only ${O} has is gone afterwards, and recab cannot list it. ${unknownWhy()} Look at the files of ${O} first.`;
-      } else if (!off) {
-        title = `${O} has no changes of its own`;
-        body = release ? `${O} is copied from ${B} before the release goes in.` : `${O} becomes the same as ${B}.`;
-      }
-    }
-    command = release
-      ? `recab update ${view.reinstall ? "--reinstall " : ""}--discard-changes --stop-on-stdin-close --json`
-      : "recab copy --discard-changes --machine-events --stop-on-stdin-close";
-    actions.push(
-      button(release ? `Put the release in ${O}` : `Copy ${B} over ${O}`, {
-        main: true,
-        off,
-        onPress: () =>
-          release
-            ? start("recab.update", { discard: true, ...(view.reinstall ? { reinstall: true } : {}) }, "The update did not start")
-            : start("recab.copy", { discard: true }, "The copy did not start"),
-      }),
-    );
-  }
+  const title = s.relation === "unknown" ? `${O} may be older than ${B}` : `${O} is older than ${B}`;
+  const body = listed.length
+    ? `These are in ${B}, but not in ${O}. If you start ${O} now, you will not have them until you go back to ${B}.`
+    : s.relation === "unknown"
+      ? `recab cannot list what ${O} lacks. ${unknownWhy()}`
+      : `If you start ${O} now, you use it until you go back to ${B}.`;
+  const actions = [
+    button(`Start the older ${O}`, { off, onPress: () => askRestartInto({ pick: true, older: true }) }),
+    button(`Copy ${B} to ${O} first`, { main: true, off, onPress: () => startCopy() }),
+  ];
 
   const rows = listed.map((one) => el("div", { class: "r ch" }, ...changeRow(one, {}).childNodes));
   if (looking) rows.push(el("div", { class: "r" }, waiting("Looking for changes made by hand…")));
@@ -593,200 +498,156 @@ function drawWarning() {
   view.shown = true;
   put(
     el("div", { class: "hd" }, el("div", {}, heading, el("p", {}, body))),
-    rows.length ? el("section", { class: "panel rows open", "aria-label": starting ? "What you would not have" : "What is lost" }, ...rows) : null,
+    rows.length ? el("section", { class: "panel rows open", "aria-label": "What you would not have" }, ...rows) : null,
     off ? dim("You can choose when the list is complete.") : null,
-    command
-      ? panel("What happens", {}, ...(release ? releaseFacts(view) : [usable()]).map((line) => say(line)), say(["The command: ", el("span", { class: "m" }, `sudo ${command}`)]))
-      : null,
     el("div", { class: "row foot" }, button("Cancel", { onPress: () => back() }), ...actions),
   );
   if (first) heading.focus({ preventScroll: true });
 }
 
-// ---------------------------------------------------------------- when to copy
+// ---------------------------------------------------------------- the copy
 
-// The start this browser has answered for: asked by itself once per start.
-const ANSWERED = "recweb.copy-when-answered";
-const SAME_START = 60;
-
-function answered() {
-  try {
-    const at = Number(localStorage.getItem(ANSWERED));
-    return !data.bootedAt || Math.abs(at - data.bootedAt) < SAME_START;
-  } catch {
-    return true;
-  }
+// The one Copy button: recab is asked what the copy would do, and the page
+// asks only about what both changed.
+async function startCopy() {
+  // What was chosen for a copy that was cut off is kept by recab.
+  if (copyUnfinished(status())) await runCopy({}, null);
+  else await planCopy(null);
 }
 
-function setAnswered() {
-  try {
-    localStorage.setItem(ANSWERED, String(Math.round(data.bootedAt)));
-  } catch {
-    // This browser keeps nothing: it asks again at the next reading.
-  }
-}
-
-// After the start that made the booted root the default.
-function momentOpens() {
-  const s = status();
-  if (data.going || !mine().length || its().length || s.relation !== "behind" || !s.other_bootable) return false;
-  return momentAsked || (s.startup === "made_default" && !answered());
-}
-
-function drawMoment() {
-  const B = booted();
-  const O = other();
-  if (!moment) moment = (status().copy_when || {}).mode === "days" ? "week" : "last";
-  const choice = (id, title, words) => {
-    const input = el("input", { type: "radio", name: "moment", value: id, onchange: () => (moment = id) });
-    input.checked = moment === id;
-    return el("label", { class: "pick" }, input, el("span", {}, el("strong", {}, title), el("small", {}, words)));
-  };
-  setStatus(`You are using ${B}. It is locked, and ${O} is open.`);
-  put(
-    head(
-      view.asked ? `When should ${O} become the same as ${B}?` : `${B} started`,
-      view.asked ? `${O} is still the system from before.` : `Use it for a while and see if it works. ${O} is still the system from before.`,
-    ),
-    bands(status()),
-    el(
-      "fieldset",
-      { class: "panel picks" },
-      el("legend", {}, `When should ${O} become the same as ${B}?`),
-      choice("now", "Now", "Both are the same right away. The system from before is gone."),
-      choice("week", "After a week", `If you find a problem in the next 7 days, ${O} is still there to go back to.`),
-      choice(
-        "last",
-        "Right before the next change (suggested)",
-        `${O} stays your way back as long as possible, and a new change always starts from the system that works.`,
-      ),
-    ),
-    el(
-      "div",
-      { class: "row foot" },
-      button("Cancel", {
-        onPress: () => {
-          setAnswered();
-          momentAsked = false;
-          back();
-        },
-      }),
-      button("OK", { main: true, onPress: () => answerMoment() }),
-    ),
-  );
-}
-
-async function answerMoment() {
-  if (moment === "now") {
-    setAnswered();
-    momentAsked = false;
-    await askCopy();
-    return;
-  }
-  await afterLooking();
-  try {
-    await change("recab.copy-when", moment === "week" ? { days: 7 } : {});
-  } catch (error) {
-    failure("Your choice was not kept", error);
-    return;
-  }
-  setAnswered();
-  momentAsked = false;
-  view = { kind: "list" };
-  flash(
-    moment === "week" ? `${booted()} is copied to ${other()} after a week.` : `${booted()} is copied to ${other()} right before the next change.`,
-  );
-  readAgain();
-}
-
-// ---------------------------------------------------------------- combine
-
-async function startCombine() {
-  const mineNow = { kind: "combine", plan: null, picks: new Map(), open: new Set() };
-  view = mineNow;
+// `release` is null for a copy, or { version, reinstall } for a release, which
+// begins with the same copy.
+async function planCopy(release) {
+  const asked = { kind: "copy", release, plan: null, clashes: [], picks: new Map(), open: new Set() };
+  view = asked;
   draw();
   window.scrollTo(0, 0);
   await afterLooking();
+  const title = release ? "The update is not possible" : "The copy is not possible";
   let answer;
   try {
-    answer = await askAsAdmin("recab.combine-plan");
+    answer = await askAsAdmin("recab.copy-plan");
   } catch (error) {
     // Cancelled while recab was still reading: the answer is not wanted.
-    if (view !== mineNow) return;
-    // Without the password there is no plan to show.
-    if (error && error.kind === "cancelled") view = { kind: "list" };
-    failure("Combining is not possible", error);
+    if (view !== asked) return;
+    view = { kind: "list" };
+    failure(title, error);
     return;
   }
-  if (view !== mineNow || !root.isConnected) return;
+  if (view !== asked || !root.isConnected) return;
   if (!answer || !answer.into || !answer.from || !Array.isArray(answer.items)) {
-    failure("Combining is not possible", { text: "recab did not say what combining would do. Update the system, then open this page again." });
+    view = { kind: "list" };
+    failure(title, { text: "recab did not say what copying would do. Update the system, then open this page again." });
     return;
   }
+  asked.clashes = (answer.clashes || []).map((clash) => String(clash.id));
   const clashes = new Map((answer.clashes || []).map((clash) => [clash.id, clash]));
   const seen = new Set();
-  mineNow.plan = answer.items
+  asked.plan = answer.items
     // A clash is in the list once, though each root has its own change.
     .filter((item) => item.fate !== "clash" || (!seen.has(item.id) && seen.add(item.id)))
     .map((item) => ({ ...item, clash: clashes.get(item.id) || {} }));
+  if (asked.clashes.length) {
+    draw();
+    return;
+  }
+  // Nothing to ask.
+  view = { kind: "list" };
   draw();
+  if (release) await confirmRelease(release);
+  else await runCopy({}, asked);
 }
 
-// Whether A and B offers it now: an address that asks for it may be old.
-function canCombine() {
-  const s = status();
-  return !data.going && s.relation === "both" && !s.unfinished && s.other_bootable !== false && !waitsForKeep(s) && !holdsRelease(its());
+// `args` is {} (as recab plans it), or take_a and take_b.
+async function goOn(release, args, asked) {
+  if (release) {
+    await start("recab.update", { ...(release.reinstall ? { reinstall: true } : {}), ...args }, "The update did not start");
+  } else await runCopy(args, asked);
+}
+
+async function runCopy(args, asked) {
+  // For the page of the run: a release that the copy removes, and the programs
+  // it may fail to put back, which that page offers to leave out.
+  const programs = ((asked && asked.plan) || [])
+    .filter((item) => item.kind === "package" && item.fate !== "copied" && item.fate !== "same")
+    .map((item) => ({ id: item.id, name: item.name }));
+  try {
+    sessionStorage.setItem("recweb.copy", JSON.stringify({ release: holdsRelease(its()), programs }));
+  } catch {
+    // Without it "Finish copying" is still there.
+  }
+  await start("recab.copy", args, "The copy did not start");
 }
 
 const pickOf = (item) => view.picks.get(item.id) || booted();
 
-// The ids whose side was chosen, by root, as recab.combine takes them.
-function takes() {
+// The ids whose side was chosen, by root, as the rows take them.
+function takes(asked) {
   const chosen = { A: [], B: [] };
-  for (const item of view.plan) if (item.fate === "clash") chosen[pickOf(item)].push(item.id);
-  return chosen;
+  for (const id of asked.clashes) chosen[asked.picks.get(id) || booted()].push(id);
+  return {
+    ...(chosen.A.length ? { take_a: chosen.A } : {}),
+    ...(chosen.B.length ? { take_b: chosen.B } : {}),
+  };
 }
 
-function combineCommand() {
-  const chosen = takes();
+function command(release, args) {
   const words = ["A", "B"].flatMap((letter) =>
-    chosen[letter].map((id) => `--take ${letter} ${/^[\w@%+=:,./-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`}`),
+    (args[`take_${letter.toLowerCase()}`] || []).map(
+      (id) => `--take ${letter} ${/^[\w@%+=:,./-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`}`,
+    ),
   );
-  return ["recab combine", ...words, "--machine-events --stop-on-stdin-close"].join(" ");
+  const line = release
+    ? ["recab update", ...words, release.reinstall ? "--reinstall" : "", "--stop-on-stdin-close --json"]
+    : ["recab copy", ...words, "--machine-events --stop-on-stdin-close"];
+  return el("span", { class: "m" }, `sudo ${line.filter(Boolean).join(" ")}`);
 }
 
-function drawCombine() {
+function drawChoice() {
   const B = booted();
   const O = other();
-  const top = head(`Combine into ${O}`, `${O} becomes a copy of ${B}, and its own changes go back on top. ${B} is not touched.`);
+  const asked = view;
+  const { release } = asked;
   const cancel = button("Cancel", { onPress: () => back() });
-  if (!view.plan) {
+  if (!asked.plan) {
     put(
-      top,
+      head("Looking at A and B", "recab looks at what each one has before anything is written."),
       bands(status()),
       el("section", { class: "panel" }, waiting("Looking at what goes where…")),
-      el("div", { class: "row foot" }, cancel, button(`Combine into ${O}`, { main: true, off: true })),
+      el("div", { class: "row foot" }, cancel),
     );
     return;
   }
-  const clashes = view.plan.filter((item) => item.fate === "clash");
+  const facts = release ? releaseFacts(release) : [usable()];
+  const words = release ? `Put the release in ${O}` : `Copy ${B} to ${O}`;
+  // recab cannot tell what the other one has of its own: one question.
+  if (asked.clashes.includes("root")) {
+    const args = { [`take_${B.toLowerCase()}`]: ["root"] };
+    put(
+      head(`Overwrite ${O}?`, `recab cannot tell what ${O} has of its own. Copying ${B} to ${O} overwrites what is in ${O}.`),
+      bands(status()),
+      panel("What happens", {}, ...facts.map((line) => say(line)), say(["The command: ", command(release, args)])),
+      el("div", { class: "row foot" }, cancel, button(`Overwrite ${O}`, { main: true, onPress: () => goOn(release, args, asked) })),
+    );
+    return;
+  }
   const count = { full: 0, ring: 0 };
-  for (const item of view.plan) {
+  for (const item of asked.plan) {
     const own = item.fate === "put_back" || (item.fate === "clash" && pickOf(item) !== B);
     count[own ? "ring" : "full"] += 1;
   }
-  const where = { copied: `Copied from ${B}`, put_back: `Put back in ${O}`, same: "The same in both" };
-  const rest = ["copied", "put_back", "same"].flatMap((fate) =>
-    view.plan.filter((item) => item.fate === fate).map((item) => changeRow(item, { where: where[fate] })),
+  const where = { put_back: `Only in ${O}`, copied: `Copied from ${B}`, same: "The same in both" };
+  const clashes = asked.plan.filter((item) => item.fate === "clash");
+  const rest = ["put_back", "copied", "same"].flatMap((fate) =>
+    asked.plan.filter((item) => item.fate === fate).map((item) => changeRow(item, { where: where[fate] })),
   );
-  const command = el("span", { class: "m" }, `sudo ${combineCommand()}`);
   put(
-    top,
+    head(`${B} and ${O} changed the same thing`, `Keep one of each. The rest of what ${O} has of its own stays.`),
     bands(status(), count),
     clashes.length ? el("section", { class: "panel rows", "aria-label": "Changed in both" }, ...clashes.map((item) => clashRow(item))) : null,
     rest.length ? el("section", { class: "panel rows", "aria-label": "What goes into the other one" }, ...rest) : null,
-    panel("What happens", {}, say(usable()), say(["The command: ", command])),
-    el("div", { class: "row foot" }, cancel, button(`Combine into ${O}`, { main: true, onPress: () => combine() })),
+    panel("What happens", {}, ...facts.map((line) => say(line)), say(["The command: ", command(release, takes(asked))])),
+    el("div", { class: "row foot" }, cancel, button(words, { main: true, onPress: () => goOn(release, takes(asked), asked) })),
   );
 }
 
@@ -845,38 +706,6 @@ function clashRow(item) {
   });
 }
 
-async function combine() {
-  const chosen = takes();
-  // The programs a combine may fail to put back: its page offers to leave them out.
-  const programs = view.plan
-    .filter((item) => item.kind === "package" && item.fate !== "copied" && item.fate !== "same")
-    .map((item) => ({ id: item.id, name: item.name }));
-  try {
-    sessionStorage.setItem("recweb.combined", JSON.stringify(programs));
-  } catch {
-    // Without it "Finish combining" is still there.
-  }
-  const args = {};
-  if (chosen.A.length) args.take_a = chosen.A;
-  if (chosen.B.length) args.take_b = chosen.B;
-  await start("recab.combine", args, "Combining did not start");
-}
-
-async function askFinishCombine() {
-  const B = booted();
-  const O = other();
-  question(
-    before({
-      title: `Finish combining into ${O}?`,
-      happens: [`The saved changes of ${O} go back on top of the copy of ${B}.`, usable(), `${B} is not touched.`, await adminLine()],
-      command: "recab combine --machine-events --stop-on-stdin-close",
-      go: "Finish combining",
-      onGo: () => start("recab.combine", {}, "Combining did not start"),
-      onCancel: back,
-    }),
-  );
-}
-
 // ---------------------------------------------------------------- the other changes
 
 // Start a change that has a page of its own, and go there.
@@ -927,28 +756,6 @@ function readBack() {
   else readAgain();
 }
 
-async function askCopy() {
-  const s = status();
-  const B = booted();
-  const O = other();
-  const happens = [`${O} becomes the same as ${B}.`];
-  if (mine().length && s.other_bootable) happens.push(`The system from before, which ${O} is now, is gone.`);
-  if (!s.by_hand_checked && s.other_bootable) {
-    happens.push(`If ${O} has changes that ${B} does not have, nothing is written, and the next page asks what to do with them.`);
-  }
-  happens.push(usable(), await adminLine());
-  question(
-    before({
-      title: `Copy ${B} to ${O}?`,
-      happens,
-      command: "recab copy --machine-events --stop-on-stdin-close",
-      go: `Copy ${B} to ${O}`,
-      onGo: () => start("recab.copy", {}, "The copy did not start"),
-      onCancel: back,
-    }),
-  );
-}
-
 async function askKeep() {
   const s = status();
   const B = booted();
@@ -957,7 +764,7 @@ async function askKeep() {
   const happens = [`Every start uses ${B} from now on.`];
   if (s.startup === "held_back" && units.length) happens.push(`Keeping ${B} does not repair what did not start: ${names(units.map(serviceName))}.`);
   if (s.startup === "starting") happens.push(`${B} has not finished starting. It is kept whatever its start still shows.`);
-  happens.push(`${O} can be written again: a copy, a release and changes for everyone wait for this.`, await adminLine());
+  happens.push(await adminLine());
   question(
     before({
       title: `Keep ${B}?`,
@@ -978,9 +785,6 @@ async function keep() {
     failure(`${booted()} was not kept`, error);
     return;
   }
-  // Kept: now the moment to copy is chosen.
-  momentAsked = true;
-  moment = "";
   flash(`${booted()} is kept.`);
   readBack();
 }
@@ -1033,7 +837,7 @@ async function restartInto({ pick, older, unchecked }) {
       if (refusedForHealth(error && error.code, refusalText(error))) {
         offers.push(
           button("Start it anyway…", { onPress: () => askRestartInto({ pick, older, unchecked: true }) }),
-          button(`Copy ${booted()} to ${O}…`, { onPress: () => warn("drop") }),
+          button(`Copy ${booted()} to ${O}`, { onPress: () => startCopy() }),
         );
       }
       failure(Number(error && error.code) === 20 ? `${O} cannot be picked from here` : `${O} was not started`, error, offers);
@@ -1046,12 +850,11 @@ async function restartInto({ pick, older, unchecked }) {
 // ---------------------------------------------------------------- the release
 
 function updates() {
-  const s = status();
   const O = other();
   const card = releaseCard(data.known, {
     go: `Put release %1 into ${O}`,
     reinstall: true,
-    off: waitsForKeep(s) || Boolean(data.going),
+    off: Boolean(data.going),
     installedHere: installedInOther(),
     onGo: (version, { reinstall }) => askRelease(version, { reinstall }),
   });
@@ -1089,17 +892,17 @@ function releaseFacts({ version = "", reinstall = false }) {
 
 async function askRelease(version, { reinstall = false } = {}) {
   const s = status();
-  // A release is written over the other root: what only it has is said first.
-  if (its().length || s.relation === "unknown") {
-    warn("release", { version, reinstall });
-    return;
-  }
+  // A release is copied into the other root: what only it has is asked about
+  // first.
+  const nothingOfItsOwn = s.by_hand_checked && s.relation !== "unknown" && !its().length;
+  if (copyUnfinished(s) || nothingOfItsOwn) await confirmRelease({ version, reinstall });
+  else await planCopy({ version, reinstall });
+}
+
+async function confirmRelease({ version, reinstall }) {
   const O = other();
   const happens = releaseFacts({ version, reinstall });
   if (mine().length) happens.push(`The system from before, which ${O} is now, is gone.`);
-  if (!s.by_hand_checked) {
-    happens.push(`If ${O} has changes that ${booted()} does not have, nothing is written, and the next page asks what to do with them.`);
-  }
   happens.push(await adminLine());
   const shown = version ? `release ${version}` : reinstall ? "the release" : "the newest release";
   question(
@@ -1290,7 +1093,7 @@ async function request(op, args, title) {
 // the release, and how to pick the other root where recab could not).
 async function readRuns(into) {
   const seen = await quiet(runs());
-  const listed = (Array.isArray(seen) ? seen : []).filter((one) => /^recab\.(copy|combine|update)$/.test(one.op));
+  const listed = (Array.isArray(seen) ? seen : []).filter((one) => /^recab\.(copy|update)$/.test(one.op));
   into.going = listed.find((one) => one.running && !one.end) || null;
   const update = listed.find((one) => one.op === "recab.update" && one.end && Number(one.end.code) === 0);
   if (!update || (into.bootedAt && update.end.ended < into.bootedAt)) return;
@@ -1364,17 +1167,10 @@ export const page = {
     }
     if (!data.status.by_hand_checked) full = new Map();
     const wanted = (params && params.ask) || "";
-    if (wanted === "drop") warn("drop");
-    else if (wanted === "keep") {
-      draw();
-      askKeep();
-    } else if (wanted === "release") {
+    if (wanted === "release") {
       draw();
       askRelease(String(params.version || ""), { reinstall: Boolean(params.reinstall) });
-    } else if (wanted === "combine" && canCombine()) startCombine();
-    else {
-      if (momentOpens()) view = { kind: "moment", asked: false };
-      momentAsked = false;
+    } else {
       // Looked for without being asked only while that needs no password.
       if (adminIsOn() && !data.going && !data.status.by_hand_checked && !data.status.unfinished) startLook(true);
       draw();

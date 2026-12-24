@@ -8,7 +8,6 @@
 // container, where there is one place.
 
 import { ask, hello } from "../api.js";
-import { afterCopy, copyAbout, pausePanel } from "./behind.js";
 import { el } from "./dom.js";
 import { copyForAgent, panel, say } from "./panel.js";
 import { isInternal, quiet, soft, unavailableLine } from "./words.js";
@@ -249,7 +248,7 @@ export function wentWhere(answer) {
 
 // The result of a run that failed in a way only this program knows, or null.
 // The runs that write a root have a page of their own (kit/release.js).
-export const ownResult = ({ code, failure, record }) => pausePanel({ code, failure, record, back: "/installed" });
+export const ownResult = () => null;
 
 // ---- where the two programs' pages differ --------------------------------------
 
@@ -293,6 +292,6 @@ export const unrunnable = (recipe) => (recipe.runs_here === false ? unavailableL
 export const openAddress = null;
 export const toAgent = null;
 
-// What a run's page says beside the run itself: a copy that a change waits for.
-export const runAbout = copyAbout;
-export const afterRun = afterCopy;
+// A run's page says nothing beside the run itself here.
+export const runAbout = () => "";
+export const afterRun = () => {};

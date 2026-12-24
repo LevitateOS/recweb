@@ -41,7 +41,7 @@ desktop window inside a tab that does not work on a phone.
 `client.cpp` uses, including `--machine-events` and `--stop-on-stdin-close`, so
 progress, "Stop" and refusals behave the same.
 *Status:* implemented in source (`src/ops/` sends machine events, stop,
-`recab keep`, settings reset/restore, and `--discard-changes` when asked).
+`recab keep`, settings reset/restore, and `--take` for the answers to a clash).
 *Verified:* every operation against the stand-ins, with one root and with two
 (`--dev`, curl). With the workspace's real `recipe` in an empty home: install,
 update, remove and Stop in the middle of a download and of an install, with the
@@ -170,20 +170,16 @@ is a server such as a web server or a database. No screen makes up for that.
 
 ## 5. A and B, and releases
 
-**REQ-10. A page before anything that overwrites or restarts.** Making a copy,
-combining, installing a release, restarting, keeping, discarding changes and
-restoring settings first say what will happen and which command runs, as the app does. On a server
+**REQ-10. A page before anything that overwrites or restarts.** Installing a
+release, restarting, keeping and restoring settings first say what will happen and
+which command runs. A copy starts at once. On a server
 the page before a restart also says who else is signed in.
 
-**REQ-11. Every refusal has a way on.** The other root has changes of its own, a
-root held back, a copy or a combine cut short, a program that cannot be put back,
-a root whose checks failed, settings that hide a file of the release: each has a
-plain sentence and the button the app offers for it. Where recab's own text names
-a command it is shown under Output, never left out. Recipe's pause before a change
-into a root that lacks something of the booted one shows what each root has that
-the other lacks. It offers "Copy first" where the other root is only behind,
-"Combine" where both have changes, and "Go on without the copy". The person at the
-page chooses; an agent has no way to give that answer.
+**REQ-11. Every refusal has a way on.** A root held back, a copy cut short, a
+program that cannot be put back, a root whose checks failed, settings that hide a
+file of the release: each has a plain sentence and the button the app offers for
+it. Where recab's own text names a command it is shown under Output, never left
+out.
 
 **REQ-11a. The difference is always shown.** An agent changes the open root, the
 person restarts into it, and later it is copied over the older one. So the page
@@ -193,21 +189,19 @@ releases and files changed by hand. Where the files were not compared the page
 says so and does not call the roots the same. With administrator access on it
 compares them by itself; without, it asks first, because that needs the password.
 
-**REQ-11b. Nothing is lost without being named.** Before a start of a root that
-lacks changes, and before a copy or a release over a root with changes of its own,
-the page lists them, and only Cancel works until the comparison is complete. recab
-refuses to overwrite such changes unless told to discard them; recweb tells it so
-only from that list. "Combine" keeps the changes of both: the page shows what goes
-where first, and asks which one to keep for what was changed in both.
+**REQ-11b. One Copy button.** It asks recab first what the copy would do
+(`recab copy --dry-run`). What the other root has of its own is kept. When both
+changed the same thing, the page shows what each has and the person chooses one;
+when recab cannot tell what the other root has of its own, the page asks whether
+to overwrite it. A release that copies over such changes asks the same way.
 
-**REQ-11c. When the older root is copied.** Right before the next change, or after
-7 days. The page asks once after a new root started well, and can be asked again.
+**REQ-11c. One warning.** Before a start of a root that lacks changes of the
+booted one, the page lists them, and only Cancel works until the comparison is
+complete.
 
 *Status:* implemented in source, for recab's status schema 13 only.
 *Verified:* on 2026-12-23 every state of the Recab app's stand-in, in a browser at
 1440 and 390 pixels, dark and light.
-On 2026-12-24 also Recipe's pause: each way on, a copy that is refused or stopped, and
-A and B changed or unreadable since.
 *Still pending:* the same with the real `recab` on an installed EmberOS.
 
 ## 6. Running work

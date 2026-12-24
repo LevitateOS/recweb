@@ -192,11 +192,11 @@ that name.
 | `recipe.storage` | `recipe storage --json` | Person | JSON |
 | `recipe.history` me / everyone | `recipe history --json` / `recipe --system history --json` (brief 7) | Person / Best | JSON |
 | `recipe.read` | `recipe info NAME --package-root /var/lib/recipe`, then the file its `Recipe:` line names | Person | text |
-| `recipe.install` `place name [keep] [without_copy]` | `recipe [--system] install NAME --machine-events [--keep\|--no-keep] [--without-copy] --stop-on-stdin-close` | Person / Root | run, events on stderr |
+| `recipe.install` `place name [keep]` | `recipe [--system] install NAME --machine-events [--keep\|--no-keep] --stop-on-stdin-close` | Person / Root | run, events on stderr |
 | `recipe.download` `name` | `recipe download NAME --machine-events --stop-on-stdin-close` | Person | run, stderr |
 | `recipe.build` `name [keep]` | `recipe build NAME --machine-events [--keep\|--no-keep] --stop-on-stdin-close` | Person | run, stderr |
-| `recipe.update` `place names [keep] [without_copy]` | `recipe [--system] update NAME… --machine-events [--keep\|--no-keep] [--without-copy] --stop-on-stdin-close` | Person / Root | run, stderr |
-| `recipe.remove` `place name [only_program] [without_copy]` | `recipe [--system] remove NAME --machine-events [--keep] [--without-copy] --stop-on-stdin-close` | Person / Root | run, stderr |
+| `recipe.update` `place names [keep]` | `recipe [--system] update NAME… --machine-events [--keep\|--no-keep] --stop-on-stdin-close` | Person / Root | run, stderr |
+| `recipe.remove` `place name [only_program]` | `recipe [--system] remove NAME --machine-events [--keep] --stop-on-stdin-close` | Person / Root | run, stderr |
 | `recipe.cleanup` `[name] [what]` | `recipe cleanup [NAME] --machine-events [--downloads\|--build] --stop-on-stdin-close` | Person | run, stderr |
 | `recipe.cleanup-logs`, `recipe.remove-image` | `recipe cleanup --logs`, `recipe runtime remove` | Person | run |
 | `recipe.refresh` `[source]` | `recipe refresh [NAME] --package-root /var/lib/recipe` | Person | run |
@@ -204,11 +204,9 @@ that name.
 | `recipe.source-remove` | `recipe source remove NAME --package-root /var/lib/recipe` | Root | run |
 | `recab.status` | `recab status --json` | Best | JSON |
 | `recab.changes` | `recab changes --json` (compares the files; may take minutes) | Root | JSON |
-| `recab.combine-plan` | `recab combine --dry-run --json` | Root | JSON |
-| `recab.combine` `[take_a] [take_b]` | `recab combine [--take A ID]… [--take B ID]… --machine-events --stop-on-stdin-close` | Root | run, stderr |
-| `recab.copy-when` `[days]` | `recab copy-when before-change\|days N --json` | Root | JSON |
-| `recab.copy` `[discard]` | `recab copy [--discard-changes] --machine-events --stop-on-stdin-close` | Root | run, stderr |
-| `recab.update` `[reinstall] [discard]` | `recab update [--reinstall] [--discard-changes] --stop-on-stdin-close --json` | Root | run, events on **stdout** |
+| `recab.copy-plan` | `recab copy --dry-run --json` | Root | JSON |
+| `recab.copy` `[take_a] [take_b]` | `recab copy [--take A ID]… [--take B ID]… --machine-events --stop-on-stdin-close` | Root | run, stderr |
+| `recab.update` `[reinstall] [take_a] [take_b]` | `recab update [--take A ID]… [--take B ID]… [--reinstall] --stop-on-stdin-close --json` | Root | run, events on **stdout** |
 | `recab.boot-other` `[cancel\|unchecked\|older]` | `recab boot-other [--cancel\|--unchecked\|--older] --json` | Root | JSON |
 | `recab.keep` | `recab keep --json` | Root | JSON |
 | `recab.settings-reset`, `.settings-restore` | `recab settings reset PATH`, `recab settings restore NAME --yes` | Root | JSON or text |
@@ -229,7 +227,7 @@ that name.
 The types of the arguments: `place` is `"me"` or `"everyone"`. `names` is a list;
 `name`, `source`, `unit`, `zone`, `path` are strings; `port` is `"8443/tcp"`.
 `keep` is true, false or absent, and only for `me`: Recipe refuses it with
-`--system`. `only_program`, `discard`, `reinstall`, `cancel`, `unchecked` and
+`--system`. `only_program`, `reinstall`, `cancel`, `unchecked` and
 `open` are true or absent (`open` also false). `recipe.cleanup` takes `what` =
 `"downloads"` or `"build"`. `recipe.source-add` takes `address` or `folder`.
 `services.do` takes `action` and `unit`. `logs.read`: `priority` 0 to 7, `since`
@@ -604,7 +602,7 @@ pages. The words are in `gui/recipe/src/{pages,storage,sources,sourceview}.cpp`.
   there the window that starts the second one stays open; here it would be lost
   with the browser tab (REQ-12). Stop on their page stops both, as in the app.
 - `pages/run.js` is the page of every run. When the run's `op` is `recab.copy`,
-  `recab.combine`, `recab.update` or `release.apply` it draws `writeRun` from
+  `recab.update` or `release.apply` it draws `writeRun` from
   `kit/release.js` (brief 5), otherwise `runView`.
 - If `recipe.updates` or `recipe.history` for everyone answers that Recipe does
   not support it, show the rest of the page and say what is missing. Do not
@@ -618,8 +616,7 @@ pages. The words are in `gui/recipe/src/{pages,storage,sources,sourceview}.cpp`.
 **Owns:** `web/pages/{roots,updater}.js`, `web/kit/{release,roots}.js`.
 
 Screens: `Roots` (changes to try), `Same`, `Older`, `Fork`, `Unfinished`,
-`HeldBack`, `Settings`, `CopyWhen`, `Warning`, `Combine`, `BeforeCopy`,
-`BeforeRelease`, `BeforeRestart`, `CopyRun`, `CombineRun`, `CombineFailed`,
+`HeldBack`, `Settings`, `Warning`, `BeforeRelease`, `BeforeRestart`, `CopyRun`,
 `ReleaseRun`, `ReleaseDone`, `SingleRoot`. Specifications: `gui/recab/README.md`,
 `gui/updater/README.md`. Words: `gui/recab/src/{pages,window,status}.cpp`,
 `gui/kit/release.cpp`, `gui/updater/src`.
@@ -630,11 +627,10 @@ Screens: `Roots` (changes to try), `Same`, `Older`, `Fork`, `Unfinished`,
   `gui/recab/src/client.cpp`. Each has its button and its page before it.
 - Steps 4 and 5 of a release cannot be stopped; recab says so by event.
 - The page before a restart names who else is signed in.
-- What a copy overwrites: recab refuses (exit 21) while the other root has changes
-  of its own, and `discard` is sent only from the page that lists them.
+- A copy and a release ask `recab.copy-plan` first when the other root may have
+  changes of its own. Its clashes are answered with `take_a` and `take_b`.
 - `recab.changes` compares the files and may take minutes. recab does one thing at
   a time, so a change the person asks for waits for it.
-- `recab.combine` sends its notes as text, not as events.
 
 **Check:** `node --check`.
 
