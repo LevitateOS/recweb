@@ -335,7 +335,11 @@ function stateNow() {
 
 // Why recab cannot tell how A and B compare: no record of the last copy, or a
 // root that cannot be read. Its commands are what the buttons here do.
-const unknownWhy = () => withoutCommands(status().relation_note) || "recab did not say why.";
+// recab's note for an unfinished change names a command to run again, which this page does not show.
+const unknownWhy = () =>
+  status().unfinished === "recipe"
+    ? `A change into ${other()} did not finish.`
+    : withoutCommands(status().relation_note) || "recab did not say why.";
 
 // When the booted root is copied over the older one.
 function copyMoment() {
