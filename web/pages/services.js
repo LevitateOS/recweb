@@ -1,8 +1,7 @@
 // Services. Brief 6.
 //
 // What systemd says, with the actions REQ-13 asks for. Stopping, restarting or
-// disabling a unit that carries this page asks first (REQ-14); so does the
-// firewall, on the Network page.
+// disabling a unit that carries this page asks first (REQ-14).
 
 import { ask, change } from "../api.js";
 import { el } from "../kit/dom.js";
@@ -72,11 +71,6 @@ function carriesWords(service) {
   if (/sshd|ssh\.service/.test(service.unit)) {
     return [
       "You may lose the way you reach this server from another computer, including this console opened through an SSH tunnel.",
-    ];
-  }
-  if (/firewalld/.test(service.unit)) {
-    return [
-      "The firewall stops. Every port it keeps closed is open until it is started again.",
     ];
   }
   return ["The page you are using now depends on it."];

@@ -92,6 +92,11 @@ pub static ASSETS: &[Asset] = &[
         include_bytes!("../../web/pages/network.js")
     ),
     asset!(
+        "/pages/firewall.js",
+        JS,
+        include_bytes!("../../web/pages/firewall.js")
+    ),
+    asset!(
         "/pages/terminal.js",
         JS,
         include_bytes!("../../web/pages/terminal.js")

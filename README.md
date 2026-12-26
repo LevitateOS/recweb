@@ -27,8 +27,11 @@ the wording and of the commands; the requirements win where they disagree.
 - **Updater** (`recupdate`, one-root systems) — the installed release, the
   daily check's answer, checking, installing, finishing an interrupted or only
   partly installed release and restarting.
-- **The server** — overview, services, logs, disks, network and the firewall,
-  and a terminal in the browser.
+- **The server** — overview, services, logs, disks, network, and a terminal in
+  the browser.
+- **Firewall** (`recfirewall`) — what may reach this computer, from where and
+  why; opening and closing a port, each shown before it is done; and why a
+  device cannot connect.
 - Every change is a run with its own folder: plan and progress, Stop, the
   output, and the result. Following a run reads that folder, so a run survives
   the browser being closed, recweb being stopped and the next start of recweb.
@@ -159,11 +162,11 @@ there as in any terminal. Leaving the page ends the shell.
 | --- | --- |
 | `src/server/` | HTTP, TLS, assets, signing in, the API and the terminals' sockets |
 | `src/session.rs`, `src/admin.rs` | the person's helper and root's helper |
-| `src/ops.rs` | the list of operations a server offers; the rows themselves are in `../recmcp/src/ops.rs` and `../recmcp/src/ops/` (Recipe's, and with the feature `system` recab's, releases, services, logs, disks and the network) |
+| `src/ops.rs` | the list of operations a server offers; the rows themselves are in `../recmcp/src/ops.rs` and `../recmcp/src/ops/` (Recipe's, and with the feature `system` recab's, releases, services, logs, disks, the network and the firewall) |
 | `src/wire.rs` | the JSON lines between the processes; a run is `../recmcp/src/run.rs` |
 | `web/` | the page: plain ES modules, no framework and no build step; the kit and Recipe's pages are in `../recmcp/web/` |
 | `web/vendor/`, `web/fonts/` | xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |
-| `data/` | the systemd socket and service, the sysusers entry and the firewall service |
+| `data/` | the systemd socket and service, and the sysusers entry |
 
 ## Licence
 

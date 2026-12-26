@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<service>
-  <short>recweb</short>
-  <description>The recweb server web console: software, the two roots, releases and the server's own pages.</description>
-  <port protocol="tcp" port="9090"/>
-</service>

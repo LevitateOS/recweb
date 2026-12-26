@@ -220,15 +220,19 @@ that name.
 | `services.do` start, stop, restart, enable, disable | `systemctl ACTION -- UNIT` | Root | JSON |
 | `logs.read` `[unit] [priority] [since] [text] [before\|after]` | `journalctl --output=json --no-pager -n 200 …` | Best | JSON |
 | `disks.read` | `lsblk --json`, `df` | Person | JSON |
-| `network.read` | `ip -j addr`, `ip -j route`, `firewall-cmd` zone, services and ports | Best | JSON |
-| `network.port` `open zone port` | `firewall-cmd --zone=ZONE --add-port=PORT` or `--remove-port=PORT`, then the same with `--permanent` | Root | JSON |
-| `network.service` `open zone name` | the same with `--add-service=NAME` or `--remove-service=NAME`: what was opened as a service cannot be closed as a port | Root | JSON |
+| `network.read` | `ip -j addr`, `ip -j route` | Person | JSON |
+| `firewall.read` | `recfirewall state --json` | Best | JSON |
+| `firewall.check` `[port] [from]` | `recfirewall check PORT [--from ADDRESS] --json` | Best | JSON |
+| `firewall.preview` `[action port from why]` | `recfirewall change … --preview --by=person --json` | Person | JSON |
+| `firewall.change` `[action port from why preview]` | `recfirewall change … --by=person --json` | Root | JSON |
 
 The types of the arguments: `place` is `"me"` or `"everyone"`. `names` is a list;
-`name`, `source`, `unit`, `zone`, `path` are strings; `port` is `"8443/tcp"`.
+`name`, `source`, `unit`, `path` are strings; `port` is `"8443/tcp"`; `from` is
+`"private"`, `"anywhere"`, `"multicast"`, an address or a list of addresses
+(recfirewall judges it, and says what is missing).
 `keep` is true, false or absent, and only for `me`: Recipe refuses it with
 `--system`. `only_program`, `reinstall`, `cancel`, `unchecked` and
-`open` are true or absent (`open` also false). `recipe.cleanup` takes `what` =
+`preview` are true or absent. `recipe.cleanup` takes `what` =
 `"downloads"` or `"build"`. `recipe.source-add` takes `address` or `folder`.
 `services.do` takes `action` and `unit`. `logs.read`: `priority` 0 to 7, `since`
 in journalctl's own form or `"boot"` for this start-up, `before` or `after` a cursor, for older or newer lines.
@@ -244,9 +248,7 @@ services.list   {"available":true,"services":[{"unit":"sshd.service","descriptio
                  "enabled":"enabled","carries_page":false}]}
 logs.read       {"available":true,"partial":false,"lines":[{"cursor":"…","at":0,"priority":6,"unit":"sshd.service","text":"…"}]}
 disks.read      {"disks":[…lsblk's tree…],"mounts":[{"source":"…","type":"ext4","target":"/var","size":0,"used":0,"free":0}]}
-network.read    {"links":[{"name":"enp1s0","state":"UP","mac":"…","addresses":["10.0.0.2/24"]}],"gateway":"10.0.0.1",
-                 "firewall":{"available":true,"zone":"public","open":[{"kind":"service","name":"ssh","ports":["22/tcp"],
-                 "carries_page":false}],"zones":[{"zone":"public","default":true,"interfaces":["enp1s0"],"open":[…]}]}}
+network.read    {"links":[{"name":"enp1s0","state":"UP","mac":"…","addresses":["10.0.0.2/24"]}],"gateway":"10.0.0.1"}
 release.known   {"installed":{…the release file…},"check":{…available.json as `recupdate check --json` writes it…}}
 ```
 
@@ -259,8 +261,8 @@ merges nothing; the pages read the check's own `available`, `installed`,
 release, only partly installed: the pages offer "Finish the update".
 
 `system.who` also lists the asking person's own consoles and SSH sessions; a
-sign-in to recweb is not in it. `firewall.zone` and `open` are the active zone
-of the default route, `zones` are all active ones. `disks.read` and
+sign-in to recweb is not in it. The firewall's answers and errors are
+recfirewall's own (`tools/recfirewall/README.md`). `disks.read` and
 `network.read` carry `why` and `links_why` when `lsblk` or `ip` failed.
 
 Every JSON a command prints carries its form: Recipe's and recab's as
@@ -269,7 +271,8 @@ expects one number, and another one, or none, is an error that names what came.
 
 Sizes are bytes, times are Unix seconds. `logs.read` lists oldest first. The
 server adds `port_used`, from the request's `Host`, to the arguments of
-`services.list` and `network.read`, so that the helper can set `carries_page`.
+`services.list`, so that the helper can set `carries_page`. The Firewall page
+compares the port in its own address with the openings.
 
 Two roots or one: two when `/usr/lib/recab/immutable` or
 `/var/lib/recab/installation.json` exists, as `releaseInstaller()` in
@@ -361,7 +364,7 @@ web/style.css             design/recweb.css, plus what only a live page needs
 web/app.js                the frame, the router (#/installed), signing in, administrator access
 web/api.js                ask(op,args)  change(op,args)  follow(run,onLine)  stop(run)
 web/kit/                  dom.js frame.js panel.js table.js steps.js before.js run.js release.js roots.js words.js
-web/pages/                browse installed program sources storage run · roots updater · overview services logs disks network terminal
+web/pages/                browse installed program sources storage run · roots updater · overview services logs disks network firewall terminal
 web/vendor/               xterm.js and its fit add-on, with their licences
 web/fonts/                Noto Sans and Noto Sans Mono, with their licence
 ```
@@ -519,8 +522,7 @@ The part that must not be wrong. Section 2 is the specification, 3.1, 3.3 and
   folder, `TERM=xterm-256color`, without the helper's `LC_ALL`.
 - **`data/`.** `recweb.service` (`User=recweb`, `StateDirectory=recweb`,
   `RuntimeDirectory` not used, `KillMode=process`, a comment with the rule
-  about `NoNewPrivileges`), `recweb.socket`, `recweb.sysusers`, `recweb.firewalld.xml`
-  (service `recweb`, 9090/tcp).
+  about `NoNewPrivileges`), `recweb.socket`, `recweb.sysusers`.
 
 **Check:** `cargo check -p recweb`, then start it with `--dev` and use `curl` to read `/api/hello`, start a run, stop recweb, start
 it again, and read the run to its end.
@@ -544,11 +546,11 @@ this table is not.
   `RecipeClient::query` uses. JSON with an unknown `schema_version` is an error
   that names it.
 - `recipe.read` opens only a file that `recipe info` named.
-- `services.list` and `network.read` mark what carries this page: `sshd`,
-  `recweb`, the firewall, and the port asked for.
+- `services.list` marks what carries this page: `sshd`, `recweb`, and the port
+  asked for.
 - `logs.read` as a person may show less than root sees; say so in the answer
   (`"partial":true`).
-- Anything missing on the system (no `firewall-cmd`, no systemd) is an answer,
+- Anything missing on the system (no `ip`, no systemd) is an answer,
   not an error: `{"available":false,"why":"…"}`.
 
 **Check:** `cargo check -p recweb`.

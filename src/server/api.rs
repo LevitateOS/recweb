@@ -346,7 +346,7 @@ fn operation(session: &Arc<Session>, req: &http::Request) -> http::Reply {
     };
 
     // What carries this page is the port it was asked for on (PLAN.md 3.2).
-    if matches!(name, "services.list" | "network.read") {
+    if name == "services.list" {
         if let Some(port) = port_asked(req) {
             args["port_used"] = json!(port);
         }

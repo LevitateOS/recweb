@@ -35,6 +35,7 @@ const PAGES = {
   "/logs": () => import("./pages/logs.js"),
   "/disks": () => import("./pages/disks.js"),
   "/network": () => import("./pages/network.js"),
+  "/firewall": () => import("./pages/firewall.js"),
   "/terminal": () => import("./pages/terminal.js"),
 };
 
@@ -226,6 +227,7 @@ function railGroups() {
         ["/logs", "Logs"],
         ["/disks", "Disks"],
         ["/network", "Network"],
+        ["/firewall", "Firewall"],
         ["/terminal", "Terminal"],
       ],
     },

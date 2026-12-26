@@ -64,7 +64,7 @@ runtime image are missing), and the real `recab`, `recupdate` and
 | Update history | "What was done", under Storage |
 | Applications | Browse, read the recipe, install, remove |
 | Repositories | Sources |
-| Overview, services, logs, storage, network, terminal | The same (REQ-13) |
+| Overview, services, logs, storage, network, firewall, terminal | The same (REQ-13) |
 
 It beats dnf in three ways, and the screens show each one: the running root is
 not changed, an update says what its recipe newly asks for, and a release that
@@ -224,12 +224,18 @@ agent** copies those facts as text. recweb never starts or contacts an agent.
 
 **REQ-13. The daily tasks.** Overview lists first what needs a person. Services:
 start, stop, restart, enable. Logs: filter by service, level, time and text.
-Disks: what is full. Network: addresses, and opening and closing a port.
-Terminal: a shell. No desktop app has these pages; they use the same parts.
+Disks: what is full. Network: addresses. Terminal: a shell. No desktop app has
+these pages; they use the same parts. Firewall: the page of
+`docs/recfirewall.md` section 5, the same as in the desktop apps: what is open
+and why, opening and closing a port after showing what that does, and why a
+device cannot connect. It shows what `recfirewall` answers and has no rules,
+defaults or warnings of its own.
 
 **REQ-14. No way to lock yourself out by accident.** Stopping sshd, closing the
 port that carries this page, or taking down the connection in use says so and
-asks first.
+asks first. On the Firewall page every change is shown first, with what
+`recfirewall` says about it, and says so when the port is the one this page came
+in on.
 
 **REQ-15. One binary, no requests elsewhere.** The page, its styles and its
 fonts come out of the recweb binary. It wakes on port 9090 and stops when idle,
@@ -264,8 +270,8 @@ Answered by the owner on 2026-12-14.
 1. **Administrator access ends after 15 minutes without use.** As the design and
    the code have it. The person stays signed in; only the password for
    administrator access is asked again.
-2. **Port 9090 is open on a fresh EmberOS.** The firewall group's public zone
-   lets it in beside ssh, DHCPv6 and mDNS, so the console can be reached from
+2. **Port 9090 is open on a fresh EmberOS.** Its firewall lets it in beside
+   ssh, DHCPv6 and mDNS, so the console can be reached from
    the first start. This makes the runtime verification of REQ-4 to REQ-6 a
    condition of the first release that ships recweb.
 3. **recab builds unattended updates, after EmberOS 1.0.** It prepares the

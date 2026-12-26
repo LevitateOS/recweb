@@ -100,16 +100,20 @@ function failureOf(value, status) {
   const error = body.error && typeof body.error === "object" ? body.error : body;
   const kind = typeof error.kind === "string" ? error.kind : kindOf(status);
   let text = typeof error.text === "string" ? error.text : "";
+  // recfirewall's errors name their sentence `message`, and say what next.
+  if (!text && typeof error.message === "string") text = error.message;
   if (!text && typeof body.error === "string") text = body.error;
   if (!text && typeof value === "string" && value.trim()) text = value.trim();
   if (!text) text = wordsOf(status);
-  return new Refusal(
+  const refusal = new Refusal(
     kind,
     text,
     typeof error.command === "string" ? error.command : undefined,
     typeof error.code === "number" ? error.code : undefined,
     status,
   );
+  if (Array.isArray(error.next)) refusal.next = error.next;
+  return refusal;
 }
 
 // A 401 anywhere but the sign-in and the password of administrator access
