@@ -227,7 +227,7 @@ function railGroups() {
         ["/logs", "Logs"],
         ["/disks", "Disks"],
         ["/network", "Network"],
-        ["/firewall", "Firewall"],
+        ...(state.hello && state.hello.firewall === false ? [] : [["/firewall", "Firewall"]]),
         ["/terminal", "Terminal"],
       ],
     },
@@ -761,7 +761,7 @@ function adopt(hello) {
   const before = state.hello || {};
   const beforeSigned = !!before.signed_in;
   state.hello = hello;
-  if (signedInNow() !== beforeSigned || before.user !== hello.user || before.roots !== hello.roots) {
+  if (signedInNow() !== beforeSigned || before.user !== hello.user || before.roots !== hello.roots || before.firewall !== hello.firewall) {
     render();
     return;
   }

@@ -47,6 +47,8 @@ pub struct Facts {
     pub look: &'static str,
     /// One root or two.
     pub roots: u8,
+    /// recfirewall is installed: without it there is no Firewall page.
+    pub firewall: bool,
 }
 
 impl Facts {
@@ -87,8 +89,18 @@ impl Facts {
             os_id,
             look,
             roots,
+            firewall: installed_firewall(dev),
         }
     }
+}
+
+/// Whether recfirewall is installed; with `--dev`, the stand-in that is named.
+fn installed_firewall(dev: bool) -> bool {
+    std::env::var_os("RECWEB_RECFIREWALL")
+        .filter(|named| dev && !named.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| recmcp::ops::tool("recfirewall").into())
+        .is_file()
 }
 
 /// One root or two: two when `/usr/lib/recab/immutable` or

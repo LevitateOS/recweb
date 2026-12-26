@@ -217,6 +217,7 @@ fn hello(app: &App, session: Option<&Arc<Session>>) -> Value {
         },
         "look": app.facts.look,
         "roots": app.facts.roots,
+        "firewall": app.facts.firewall,
         "signed_in": session.is_some(),
         "user": session.map(|session| session.user.clone()),
         "admin": session.map(|session| session.admin_on()).unwrap_or(false),
