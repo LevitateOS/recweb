@@ -17,6 +17,8 @@ const filters = { unit: "", priority: "4", since: "yesterday", text: "" };
 
 let lines = [];
 let oldest = "";
+// Where new lines are read from: how far the journal was read, also where no
+// line matched, or the last line's cursor when the answer does not say it.
 let newest = "";
 let partial = false;
 let available = true;
@@ -279,7 +281,7 @@ function take(answer) {
   partial = answer?.partial === true;
   lines = available && Array.isArray(answer?.lines) ? answer.lines.slice() : [];
   oldest = lines.length > 0 ? lines[0].cursor || "" : "";
-  newest = lines.length > 0 ? lines[lines.length - 1].cursor || "" : "";
+  newest = answer?.read_to || (lines.length > 0 ? lines[lines.length - 1].cursor || "" : "");
   room = MOST;
   dropped = false;
 }
@@ -317,9 +319,9 @@ async function tick() {
       const more = Array.isArray(answer?.lines) ? answer.lines : [];
       const known = new Set(lines.map((line) => line.cursor));
       const fresh = more.filter((line) => line.cursor && !known.has(line.cursor));
+      newest = answer?.read_to || (fresh.length > 0 ? fresh[fresh.length - 1].cursor : newest);
       if (fresh.length === 0) return;
       lines = lines.concat(fresh);
-      newest = lines[lines.length - 1].cursor || newest;
       if (!oldest) oldest = lines[0].cursor || "";
       renderNewer(fresh.length);
       dropOldest();
