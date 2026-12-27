@@ -148,7 +148,7 @@ system.about    {"host":"basalt","os":{"id":"emberos","name":"EmberOS","version"
 system.who      {"others":[{"user":"mira","line":"pts/1","from":"10.0.0.4","since":0}]}
 services.list   {"available":true,"services":[{"unit":"sshd.service","description":"…","active":"active","sub":"running",
                  "enabled":"enabled","carries_page":false}]}
-logs.read       {"available":true,"partial":false,"lines":[{"cursor":"…","at":0,"priority":6,"unit":"sshd.service","text":"…"}]}
+logs.read       {"available":true,"partial":false,"lines":[{"cursor":"…","at":0,"priority":6,"unit":"sshd.service","text":"…"}],"read_to":"…"}
 disks.read      {"disks":[…lsblk's tree…],"mounts":[{"source":"…","type":"ext4","target":"/var","size":0,"used":0,"free":0}]}
 network.read    {"links":[{"name":"enp1s0","state":"UP","mac":"…","addresses":["10.0.0.2/24"]}],"gateway":"10.0.0.1"}
 release.known   {"installed":{…the release file…},"check":{…available.json as `recupdate check --json` writes it…}}
@@ -160,7 +160,7 @@ release.known   {"installed":{…the release file…},"check":{…available.json
 
 A command's JSON carries the number of its form, as `schema_version` or `schema`. Each read expects one number, and another one, or none, is an error that names what came.
 
-Sizes are bytes, times are Unix seconds. `logs.read` lists oldest first. The server adds `port_used`, from the request's `Host`, to the arguments of `services.list`, so that the helper can set `carries_page`.
+Sizes are bytes, times are Unix seconds. `logs.read` lists oldest first; `read_to` is the cursor up to which the journal was read, to give as `after` next, also when no line matched (absent for older lines and on AcornOS). The server adds `port_used`, from the request's `Host`, to the arguments of `services.list`, so that the helper can set `carries_page`.
 
 Two roots or one: two when `/usr/lib/recab/immutable` or `/var/lib/recab/installation.json` exists, not by whether `recab` is installed.
 
