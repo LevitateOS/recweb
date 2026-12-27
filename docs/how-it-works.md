@@ -175,7 +175,7 @@ Two roots or one: two when `/usr/lib/recab/immutable` or `/var/lib/recab/install
 | File | Holds |
 | --- | --- |
 | `run.json` | `id`, `op`, `args`, `title`, `command` (for showing), `user`, `started`, `stoppable`, `by`. Locked (`flock`) while the run lives |
-| `output.jsonl` | one line per line of the command: `{"n":12,"at":…,"event":{…}}` for a JSON event, `{"n":13,"at":…,"text":"…"}` for anything else. At most 16 MiB; then one line says it was cut |
+| `output.jsonl` | one line per line of the command: `{"n":12,"at":…,"event":{…}}` for a JSON event, `{"n":13,"at":…,"text":"…"}` for anything else. At most 16 MiB; the stream that goes over it stops there and a line says so. The other stream may write 256 KiB more, and when lines followed, the last line says again that part is missing |
 | `end.json` | `code` or `signal`, `ended`, and `answer`: the result the command printed. A command that could not be started ends with code 127 |
 | `control` | a socket. `stop` closes the command's standard input; for a person's own run it also sends SIGTERM |
 
