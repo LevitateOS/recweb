@@ -191,7 +191,7 @@ export const page = {
     const newest = applied[0];
     if (newest && newest.end && Number(newest.end.code) === 0 && (!bootedAt || newest.end.ended >= bootedAt)) {
       const seen = await whatRunSaid(newest.id);
-      const done = seen.events.filter((event) => event.event === "done").pop();
+      const done = seen.filter((event) => event.event === "done").pop();
       if (done && done.restart_needed !== false && !done.up_to_date && done.version) into.restartFor = done.version;
     }
     return into;

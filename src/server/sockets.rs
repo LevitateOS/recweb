@@ -147,12 +147,11 @@ fn converse(conn: &mut Transport, session: &Session, opened: &OpenTerm) -> io::R
                 }
                 BINARY => {
                     let data = base64::engine::general_purpose::STANDARD.encode(&payload);
-                    if session
-                        .ask("term.write", json!({ "term": term, "data": data }))
-                        .is_err()
-                    {
-                        return Ok(CLOSE_NORMAL);
-                    }
+                    // Not waited for: this loop also carries the shell's
+                    // words to the page. A terminal that ended says so itself.
+                    session
+                        .link
+                        .tell("term.write", json!({ "term": term, "data": data }));
                 }
                 CLOSE => return Ok(CLOSE_NORMAL),
                 PING => send(conn, PONG, &payload)?,

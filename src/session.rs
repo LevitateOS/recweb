@@ -22,7 +22,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child as StdChild, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -41,6 +41,9 @@ const END_PATIENCE: Duration = Duration::from_secs(2);
 const ACCOUNT_PATIENCE: Duration = Duration::from_secs(10);
 /// A shell is not read further while the page is this many bytes behind.
 const UNACKED_BYTES: usize = 256 * 1024;
+/// A terminal that has this many bytes waiting to be written takes no more
+/// until its program has read some.
+const QUEUED_BYTES: usize = 4 * 1024 * 1024;
 /// The longest password PAM and `sudo` take whole.
 const PASSWORD_BYTES: usize = 511;
 
@@ -752,7 +755,10 @@ impl Out {
 #[derive(Clone)]
 struct Term {
     master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// What the page sent, in order, for the thread that writes the terminal,
+    /// and how many of those bytes it has not written yet.
+    input: mpsc::Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     closed: Arc<AtomicBool>,
     /// The shell's bytes that the server has not written to the page yet, and
@@ -902,6 +908,11 @@ pub fn enter(root: bool, dev: bool) -> anyhow::Result<()> {
         }
         match serde_json::from_str::<Ask>(text) {
             Ok(ask) => {
+                // What is typed is queued here, so that it keeps its order.
+                if ask.op == "term.write" {
+                    answer(&ctx, ask);
+                    continue;
+                }
                 let ctx = ctx.clone();
                 thread::spawn(move || answer(&ctx, ask));
             }
@@ -1277,7 +1288,7 @@ fn term_open(ctx: &Arc<Ctx>, args: &Value) -> Result<(u64, Box<dyn Read + Send>)
         .master
         .try_clone_reader()
         .map_err(|error| cannot("read", error))?;
-    let writer = pair
+    let mut writer = pair
         .master
         .take_writer()
         .map_err(|error| cannot("written", error))?;
@@ -1289,13 +1300,32 @@ fn term_open(ctx: &Arc<Ctx>, args: &Value) -> Result<(u64, Box<dyn Read + Send>)
     })?;
 
     let id = ctx.next_term.fetch_add(1, Ordering::SeqCst);
+    let (input, waiting) = mpsc::channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let closed = Arc::new(AtomicBool::new(false));
+    // Writing waits for the program to read, so it has a thread of its own.
+    let (written, stop) = (queued.clone(), closed.clone());
+    thread::spawn(move || {
+        for bytes in waiting {
+            if stop.load(Ordering::SeqCst)
+                || writer
+                    .write_all(&bytes)
+                    .and_then(|()| writer.flush())
+                    .is_err()
+            {
+                break;
+            }
+            written.fetch_sub(bytes.len(), Ordering::SeqCst);
+        }
+    });
     ctx.terms.lock().unwrap().insert(
         id,
         Term {
             master: Arc::new(Mutex::new(pair.master)),
-            writer: Arc::new(Mutex::new(writer)),
+            input,
+            queued,
             child: Arc::new(Mutex::new(child)),
-            closed: Arc::new(AtomicBool::new(false)),
+            closed,
             unacked: Arc::default(),
         },
     );
@@ -1373,10 +1403,15 @@ fn term_write(ctx: &Arc<Ctx>, args: &Value) -> Result<Value, Failure> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| bad_request("The terminal was sent unreadable bytes."))?;
-    let mut writer = term.writer.lock().unwrap();
-    writer
-        .write_all(&bytes)
-        .and_then(|()| writer.flush())
+    if term.queued.load(Ordering::SeqCst) >= QUEUED_BYTES {
+        return Err(failure(
+            FailureKind::Failed,
+            "The program in that terminal is not reading what it is sent.",
+        ));
+    }
+    term.queued.fetch_add(bytes.len(), Ordering::SeqCst);
+    term.input
+        .send(bytes)
         .map_err(|_| gone("That terminal has ended."))?;
     Ok(json!({}))
 }

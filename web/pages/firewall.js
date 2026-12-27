@@ -135,7 +135,8 @@ export const page = {
         el("p", null, state.message || ""),
         !active && state.reason ? el("p", null, state.reason) : null,
         state.file_mistake?.message ? el("p", { class: "bad" }, state.file_mistake.message) : null,
-        active ? null : nextList(state.next),
+        ...list(state.left_from_firewalld).map((left) => el("p", null, left)),
+        nextList(state.next),
       ),
     );
 

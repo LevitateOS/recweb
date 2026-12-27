@@ -58,6 +58,9 @@ import { bar, sequence } from "./steps.js";
 import { bytes, cap, eventLine, list as namesOf, plain, quiet, refusalText, when } from "./words.js";
 import { go, flash, setStatus } from "./frame.js";
 
+// After a break a run's page asks again after 1, 2, 5 and then every 10 seconds.
+const RETRY_MS = [1000, 2000, 5000, 10000];
+
 // Where recupdate says what a stale or refused channel means (`CHANNEL_HELP_URL`).
 const CHANNEL_HELP = "https://levitateos.org/security/channel";
 
@@ -467,6 +470,8 @@ export function writeRun(id, record) {
     steps: [],
     notes: [],
     lines: [],
+    // The number of the last line seen: a follow that starts again goes on after it.
+    lastN: -1,
     hidden: null,
     done: null,
     failed: null,
@@ -483,6 +488,9 @@ export function writeRun(id, record) {
     outcome: "",
   };
   const parts = {};
+  // Said while the connection to the server is broken and the page asks again.
+  const connection = el("p", { class: "dim", role: "status" });
+  connection.hidden = true;
 
   function headingWords() {
     if (apply) return [record.title || "Installing the release", "This system's one root is being updated."];
@@ -507,6 +515,7 @@ export function writeRun(id, record) {
       ...[
         head(title, subtitle),
         state.outcome ? null : el("div", { class: "row" }, parts.stop, parts.stopNote),
+        connection,
         parts.verdict,
         parts.work,
         el("div", { class: "row" }, el("h2", {}, "Output"), el("span", { class: "sp" }), copyForAgent(forAgent)),
@@ -656,6 +665,10 @@ export function writeRun(id, record) {
 
   function onLine(line) {
     if (!line) return;
+    if (typeof line.n === "number") {
+      if (line.n <= state.lastN) return;
+      state.lastN = line.n;
+    }
     if (line.text !== undefined) {
       // Recipe's events and recab's own error come on as JSON lines: they are
       // not output (recab's error is said once, by the verdict).
@@ -941,21 +954,51 @@ export function writeRun(id, record) {
     if (!state.outcome) draw();
   });
 
+  // Follow the run. When the connection breaks, say so and follow again from
+  // the next line number, until the server answers.
+  async function followRun() {
+    let attempt = 0;
+    for (;;) {
+      try {
+        return await follow(id, state.lastN + 1, onLine, abort.signal, () => {
+          connection.hidden = true;
+        });
+      } catch (error) {
+        if (abort.signal.aborted) return null;
+        // The frame shows the sign-in page by itself.
+        if (error && error.kind === "signed-out") return null;
+        const lost = error && (error.status === undefined || error.status >= 500);
+        if (!lost) throw error;
+        connection.textContent = "The connection to the server broke. This page follows the run again by itself.";
+        connection.hidden = false;
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]));
+        if (abort.signal.aborted) return null;
+        attempt += 1;
+      }
+    }
+  }
+
   (async () => {
     try {
-      state.ended = await follow(id, 0, onLine, abort.signal);
+      state.ended = await followRun();
     } catch (error) {
       if (abort.signal.aborted) return;
+      const back = el("div", { class: "row" }, button("Back", { onPress: () => go(backOf(op)) }));
       parts.verdict.replaceChildren(
-        panel(
-          "This run is no longer there",
-          { tone: "plain" },
-          say(refusalText(error) || "recweb does not have this run."),
-          el("div", { class: "row" }, button("Back", { onPress: () => go(backOf(op)) })),
-        ),
+        ...(error && (error.status === 404 || error.status === 410)
+          ? [
+              panel(
+                "This run is no longer there",
+                { tone: "plain" },
+                say(refusalText(error) || "recweb does not have this run."),
+                back,
+              ),
+            ]
+          : [problem(error), back]),
       );
       return;
     }
+    if (!state.ended) return;
     await named;
     // What is so now that it has ended.
     await readNames();
