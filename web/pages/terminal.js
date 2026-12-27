@@ -1,4 +1,4 @@
-// The person's own shell, xterm.js over the socket. Brief 6.
+// The person's own shell, xterm.js over the socket.
 //
 // The shell runs as the person who signed in. Administrator access does not
 // reach it: `sudo` there asks for the password again. Leaving the page ends the

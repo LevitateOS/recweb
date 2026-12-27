@@ -1,8 +1,8 @@
-// Logs. Brief 6.
+// Logs.
 //
 // journalctl through `logs.read`: filter by service, level, time and text, load
 // older lines on request and follow new ones. The answer is oldest first; the
-// page shows the newest at the top, as the design does.
+// page shows the newest at the top.
 
 import { ask, automatic } from "../api.js";
 import { el } from "../kit/dom.js";

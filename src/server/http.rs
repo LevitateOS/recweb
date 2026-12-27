@@ -285,7 +285,7 @@ impl Reply {
         )
     }
 
-    /// The one shape every failure takes: `{"error":{…}}` as in PLAN.md 3.1.
+    /// The one shape every failure takes: `{"error":{…}}` as in docs/how-it-works.md 2.1.
     pub fn failure(status: u16, failure: &Failure) -> Self {
         Reply::json(status, &serde_json::json!({ "error": failure }))
     }

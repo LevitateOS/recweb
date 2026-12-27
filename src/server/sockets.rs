@@ -1,6 +1,6 @@
 //! The WebSocket of the terminal. Binary both ways is the terminal itself; as
 //! text, `{"cols","rows"}` comes from the page and `{"busy":…}` and
-//! `{"end":…}` go to it (PLAN.md 3.4). The shell is the person's own, opened by
+//! `{"end":…}` go to it (docs/how-it-works.md 2.4). The shell is the person's own, opened by
 //! their helper, and administrator access does not reach it.
 
 use super::{http, Session, Transport};

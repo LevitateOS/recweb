@@ -1,15 +1,32 @@
 # recweb
 
-The web console for **EmberOS**, **LevitateOS** and **AcornOS**: the desktop
-apps' pages in a browser, plus the pages a server needs. It runs a fixed list
-of `recipe`, `recab` and `recupdate` operations, shows their JSON, plays their
-machine events and streams their output. It decides nothing about software,
-roots or releases: what a page cannot get from a command, the command learns.
+The web console of EmberOS: look after your server from a browser, on a computer or a phone. Install and update software, prepare the next version of the system and go back if it fails, and see services, logs, disks and the network. There is a terminal too.
 
-What it must do is in [`REQUIREMENTS.md`](REQUIREMENTS.md), how it is built is
-in [`PLAN.md`](PLAN.md), and the screens are in [`design/`](design) (open
-`design/Main.html`). The desktop apps in `tools/gui` are the specification of
-the wording and of the commands; the requirements win where they disagree.
+recweb does its work through the system's own commands ([Recipe](https://github.com/LevitateOS/recipe), [recab](https://github.com/LevitateOS/recab), [recupdate](https://github.com/LevitateOS/recupdate) and, where it is installed, [recfirewall](https://github.com/LevitateOS/recfirewall), with `systemctl` and `journalctl` for services and logs), so the browser and the command line agree. It has no AI in it and loads nothing from other websites.
+
+EmberOS installs it by default, as the package `web-console`. On LevitateOS you can build it, but no package is offered. AcornOS is not supported.
+
+## Opening it on EmberOS
+
+recweb waits on port 9090, which the firewall keeps closed. The safest way in is an SSH tunnel from your own computer:
+
+```sh
+ssh -L 9090:localhost:9090 you@your-server
+```
+
+Then open <https://localhost:9090> and sign in with your own account on the server (not root). recweb makes its own certificate, so the browser warns the first time.
+
+## Get and build it
+
+recweb is built inside the LevitateOS repository, with the crates it shares:
+
+```sh
+git clone --recurse-submodules https://github.com/LevitateOS/LevitateOS.git
+cd LevitateOS
+cargo build --release -p recweb
+```
+
+You need Rust 1.93 or newer and a C compiler. The program is `target/release/recweb`; the systemd and firewalld files are in `data/`. To look at the pages on your own computer without installing anything, see [`--dev`](#--dev). Which process has which rights, and what they say to each other, is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## What it does
 
@@ -36,8 +53,8 @@ the wording and of the commands; the requirements win where they disagree.
   output, and the result. Following a run reads that folder, so a run survives
   the browser being closed, recweb being stopped and the next start of recweb.
 
-There is no embedded agent and no rule of its own. "Copy for agent" copies
-text; it does nothing else.
+There is no AI agent built in. "Copy for agent" copies text; it does nothing
+else.
 
 ## Signing in
 
@@ -50,8 +67,9 @@ message; the person can use SSH. An account without a password is refused in
 the words of a wrong password; the journal has the reason.
 
 Every refusal takes four seconds, whatever the reason. From one address an
-account is tried once at a time, four accounts at once; 32 in all. No account
-is ever locked by recweb.
+account is tried once at a time, four accounts at once; 32 in all. recweb
+itself locks no account, but the system does: after five wrong passwords, also
+when they were typed at recweb, an account is locked for 15 minutes.
 
 **Administrator access** is the second, one-time question in the top bar. It
 starts root's helper through `sudo -k -S`, and from then on changes for the
@@ -100,6 +118,8 @@ not be root. These name the stand-in programs and facts; only with `--dev`:
 | `RECWEB_RECAB` | the `recab` program |
 | `RECWEB_RECUPDATE` | the `recupdate` program |
 | `RECWEB_REBOOT` | the restart program |
+| `RECWEB_RECFIREWALL` | the `recfirewall` program |
+| `RECWEB_RECBOOT` | the `recboot` program |
 | `RECWEB_ADMIN_HELPER` | what runs root's helper instead of `sudo` |
 | `RECWEB_AB` | `1`: two roots, `0`: one, unset: decide from recab's markers |
 | `RECWEB_RECIPE_STORE` | the store the `--package-root` reads use |
@@ -108,7 +128,7 @@ not be root. These name the stand-in programs and facts; only with `--dev`:
 | `RECWEB_RUNS` | where root's runs live in development |
 
 To open it from a checkout, on a computer where recweb is not installed, with
-the real Recipe and your own software (this is the superproject's folder):
+the real Recipe and your own software (run it in the LevitateOS folder):
 
 ```sh
 cargo build -p recweb -p levitate-recipe && RECWEB_RECIPE=$PWD/target/debug/recipe target/debug/recweb --dev --bind 127.0.0.1:9090
@@ -166,9 +186,8 @@ there as in any terminal. Leaving the page ends the shell.
 | `src/wire.rs` | the JSON lines between the processes; a run is `../recmcp/src/run.rs` |
 | `web/` | the page: plain ES modules, no framework and no build step; the kit and Recipe's pages are in `../recmcp/web/` |
 | `web/vendor/`, `web/fonts/` | xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |
-| `data/` | the systemd socket and service, and the sysusers entry |
+| `data/` | the systemd socket and service, the sysusers entry, and the firewalld service `recweb` |
 
 ## Licence
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
-your option. The fonts and xterm.js keep their own licences.
+MIT or Apache-2.0, as you choose ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). The fonts and xterm.js keep their own licences.

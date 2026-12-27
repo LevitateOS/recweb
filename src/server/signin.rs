@@ -232,7 +232,7 @@ pub fn dev_session(app: &Arc<App>) -> anyhow::Result<Arc<Session>> {
     Ok(start_session(app, user, link)?)
 }
 
-/// `su`, wherever this system keeps it, as the plan's line names it.
+/// `su`, wherever this system keeps it, for the command line in [`become_person`].
 fn su_program() -> PathBuf {
     for candidate in ["/usr/bin/su", "/bin/su", "/usr/sbin/su"] {
         let path = PathBuf::from(candidate);
@@ -265,7 +265,7 @@ fn no_match() -> Failure {
     )
 }
 
-/// What `su`'s refusal means, in the few cases the table in PLAN.md 2 names.
+/// What `su`'s refusal means, in the few cases of docs/how-it-works.md 1.
 fn refusal(error: StartError) -> Refused {
     let not_allowed = |text: &str| Failure::new(FailureKind::NotAllowed, text);
     let (failure, result, known) = match error {

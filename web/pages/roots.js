@@ -67,6 +67,10 @@ let look = { state: "idle", said: "", done: null };
 let full = new Map();
 // The groups whose files are shown.
 let open = new Set();
+// The comparison of A and B for the settings that hide a shipped file: what it
+// found ({ entries }), and the request while it runs.
+let compared = null;
+let comparing = null;
 
 const status = () => data.status;
 const booted = () => data.status.booted;
@@ -362,12 +366,12 @@ function noticesNow() {
   }
   const hidden = hiddenSettings();
   if (hidden.length) {
-    const version = data.hidden.version;
+    const ships = compared ? "the system" : `release ${data.hidden.version}`;
     all.push(
       notice(
         hidden.length === 1
-          ? `1 of your settings hides a file release ${version} ships`
-          : `${hidden.length} of your settings hide files release ${version} ships`,
+          ? `1 of your settings hides a file ${ships} ships`
+          : `${hidden.length} of your settings hide files ${ships} ships`,
         ["You can use the original under Settings of both."],
         { actions: [button("Settings of both", { onPress: () => document.getElementById("settings").scrollIntoView() })] },
       ),
@@ -404,6 +408,7 @@ function startLook(auto = false) {
   look = task;
   task.done = (async () => {
     try {
+      await comparing?.catch(() => {});
       const answer = await (auto ? ask("recab.changes", {}, { auto: true }) : askAsAdmin("recab.changes"));
       const { status: read, problem: wrong } = readStatus(answer && answer.status);
       if (!read) throw wrong;
@@ -432,9 +437,28 @@ function take(read, answer) {
 // recab does one thing at a time. What the person asks for starts when the
 // search has ended.
 async function afterLooking() {
-  if (look.state !== "running") return;
-  flash("recab is still looking for changes made by hand. This starts when it is done.");
+  if (look.state !== "running" && !comparing) return;
+  flash("recab is still reading A and B. This starts when it is done.");
   await look.done;
+  await comparing?.catch(() => {});
+}
+
+// Which settings hide a file the system ships. recab reads both roots for it,
+// which can take minutes, so only the person asks for it.
+async function lookForHidden() {
+  await afterLooking();
+  // The page may have been left and drawn again meanwhile.
+  const here = () => root.isConnected && view.kind === "list";
+  comparing = askAsAdmin("recab.compare");
+  draw();
+  try {
+    compared = { entries: (await comparing).hidden_settings };
+    comparing = null;
+    if (here()) draw();
+  } catch (error) {
+    comparing = null;
+    if (here()) failure("A and B were not compared", error);
+  }
 }
 
 // ---------------------------------------------------------------- the warning
@@ -713,7 +737,11 @@ async function start(op, args, title) {
   await afterLooking();
   try {
     const answer = await change(op, args);
-    if (answer && answer.run) go(`/run/${answer.run}`);
+    if (answer && answer.run) {
+      // A copy or a release changes what a comparison found.
+      compared = null;
+      go(`/run/${answer.run}`);
+    }
   } catch (error) {
     failure(title, error);
   }
@@ -942,7 +970,8 @@ function settingName(relative) {
 }
 
 function hiddenSettings() {
-  const entries = data.hidden && Array.isArray(data.hidden.entries) ? data.hidden.entries : [];
+  const found = compared || data.hidden;
+  const entries = found && Array.isArray(found.entries) ? found.entries : [];
   return entries.filter((entry) => entry && entry.path);
 }
 
@@ -1033,10 +1062,15 @@ function settings() {
     settingsPanel(
       "Changed on this computer",
       changed,
-      data.updated
-        ? "Nothing you changed hid a file the last release shipped."
-        : `Not looked for yet. Putting a release into ${other()} looks for your settings that hide a file the system ships, and lists them here.`,
+      compared
+        ? "Nothing you changed hides a file the system ships."
+        : data.updated
+          ? "Nothing you changed hid a file the last release shipped."
+          : `Not looked for yet. Putting a release into ${other()} looks for your settings that hide a file the system ships, and lists them here.`,
     ),
+    comparing
+      ? waiting("Comparing A and B. This can take minutes…")
+      : row(button("Look", { off: Boolean(data.going), onPress: () => lookForHidden() })),
   ];
 }
 
@@ -1161,6 +1195,8 @@ export const page = {
     }
     view = { kind: "list" };
     look = { state: "idle", said: "", done: null };
+    // The same for one that was started elsewhere.
+    if (data.going) compared = null;
     if (!data.status) {
       draw();
       return root;
@@ -1179,7 +1215,7 @@ export const page = {
   },
 
   // A question or a choice is not thrown away by a reading of its own.
-  holds: () => view.kind !== "list" || look.state === "running",
+  holds: () => view.kind !== "list" || look.state === "running" || Boolean(comparing),
 
   leave() {
     view = { kind: "list" };
@@ -1188,5 +1224,6 @@ export const page = {
   forget() {
     full = new Map();
     open = new Set();
+    compared = null;
   },
 };

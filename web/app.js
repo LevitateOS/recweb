@@ -18,8 +18,8 @@ const DEFAULT_PATH = "/installed";
 // as the desktop apps do.
 const AWAY_SECONDS = 20;
 
-// The pages, and the design's screens they are: Browse, Installed, Program,
-// Remove, Sources, Storage, Running; Roots and Updater; the server's own.
+// The pages: Browse, Installed, Program, Sources, Storage, Running; Roots
+// and Updater; the server's own.
 const PAGES = {
   "/browse": () => import("./pages/browse.js"),
   "/installed": () => import("./pages/installed.js"),
@@ -39,7 +39,7 @@ const PAGES = {
   "/terminal": () => import("./pages/terminal.js"),
 };
 
-// The three looks come from the system, one path per shape in the design.
+// The three looks come from the system, one path per shape.
 const LOGOS = {
   emberos: [
     {
@@ -620,7 +620,7 @@ function updateBar() {
   if (state.limited) state.limited.hidden = !!state.admin || !state.signedIn;
 }
 
-// The design's Limited screen: what limited access means, and the one button
+// The Limited screen: what limited access means, and the one button
 // that changes it. It belongs to the frame, above the page, so that a page that
 // draws again does not take it away.
 function limitedNotice() {

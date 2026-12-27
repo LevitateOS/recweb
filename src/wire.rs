@@ -1,4 +1,4 @@
-//! The one JSON object per line spoken between the processes of PLAN.md 3.1.
+//! The one JSON object per line spoken between the processes of docs/how-it-works.md 2.1.
 //! Both ends use these types: the web server, the person's helper and root's
 //! helper. What the lines carry of a failure and of a run is recmcp's.
 
@@ -21,7 +21,7 @@ pub struct Hello {
 }
 
 /// One thing the server asks the helper to do. `args` is the object of the
-/// operations of PLAN.md 3.2, checked by [`crate::ops`].
+/// operations of docs/how-it-works.md 2.2, checked by [`crate::ops`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ask {
     pub id: u64,

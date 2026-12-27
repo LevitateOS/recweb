@@ -1,7 +1,8 @@
-// Disks. Brief 6.
+// Disks.
 //
 // lsblk's tree and df's numbers, from `disks.read`. Full filesystems come
-// first on the Overview; here every mounted filesystem is shown.
+// first on the Overview; here every mounted filesystem of this computer's own
+// disks is shown. `disks.read` lists no network drives.
 
 import { ask } from "../api.js";
 import { el } from "../kit/dom.js";
@@ -125,7 +126,9 @@ function diskRow(mount, roots) {
       : roots && mount.target === roots.otherMount
         ? `${small}, the other root`
         : small;
-  const amount = mount.size > 0 ? `${bytes(mount.used)} of ${bytes(mount.size)}` : "Size not known";
+  // `used` is left out when df could not say.
+  const known = mount.used !== undefined;
+  const amount = mount.size > 0 ? `${known ? `${bytes(mount.used)} of ` : ""}${bytes(mount.size)}` : "Size not known";
   return el(
     "div",
     { class: "r disk" },
@@ -135,7 +138,7 @@ function diskRow(mount, roots) {
       el("strong", null, mountName(mount, roots)),
       el("small", null, detail),
     ),
-    bar(fraction, fraction >= FULL),
+    known ? bar(fraction, fraction >= FULL) : el("span"),
     el("span", { class: `end ${fraction >= FULL && !NOT_FILLED.has(mount.type) ? "warn" : "dim"}` }, amount),
   );
 }
@@ -174,8 +177,13 @@ export const page = {
 
     const detail = `${counted(groups.size, "disk", "disks")}, ${counted(mounts.length, "mounted filesystem", "mounted filesystems")}.`;
     view.append(head("Disks", detail));
-    if (groups.size === 0 && other.length === 0) {
-      view.append(el("p", { class: "dim" }, disks?.why || "No mounted filesystems were read."));
+    if (disks?.why) {
+      // df worked when it said of any mount how much is used; then `why` is lsblk's.
+      const sized = (disks.mounts || []).some((mount) => mount.used !== undefined);
+      const what = sized ? "The disks could not be listed" : "How full the disks are could not be read";
+      view.append(el("p", { class: "dim" }, `${what}: ${disks.why}`));
+    } else if (groups.size === 0 && other.length === 0) {
+      view.append(el("p", { class: "dim" }, "No mounted filesystems were read."));
     }
 
     for (const { disk, mounts: inDisk } of groups.values()) {

@@ -5,7 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Bespoke server web console built around Recipe, recab, and recupdate"
+description = "The web console of EmberOS: software, system versions, services, logs and a terminal in the browser"
+repository = "https://github.com/LevitateOS/recweb"
 
 [[bin]]
 name = "recweb"

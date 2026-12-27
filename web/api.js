@@ -1,6 +1,6 @@
 // What the page asks the server. Every failure is a Refusal.
 //
-// The exports the pages use are the ones of PLAN.md 3.5: ask, askAsAdmin,
+// The exports the pages use are the ones of docs/how-it-works.md 2.5: ask, askAsAdmin,
 // change, follow, stop, runs and openTerminal. The session calls (hello,
 // signIn, signOut, adminOn, adminOff) belong to the frame; automatic(), onNeedsAdmin(),
 // onOffline() and onSignedOut() are how the frame marks a read the page makes
@@ -355,7 +355,7 @@ export async function runs() {
 }
 
 // The terminal's WebSocket. Binary both ways is the terminal itself; text is
-// the control JSON of PLAN.md 3.4.
+// the control JSON of docs/how-it-works.md 2.4.
 export function openTerminal() {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(`${scheme}//${location.host}/api/terminal`);

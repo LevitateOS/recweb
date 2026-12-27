@@ -363,7 +363,7 @@ fn listener(bind: &str) -> anyhow::Result<TcpListener> {
 
 /// The socket systemd passes on file descriptor 3, when it started this. It
 /// comes without close-on-exec: that is set at once, and the variables are
-/// removed, so that no helper holds the port (PLAN.md 2).
+/// removed, so that no helper holds the port (docs/how-it-works.md 1).
 fn systemd_listener() -> Option<TcpListener> {
     let number = |name: &str| std::env::var(name).ok()?.parse::<i32>().ok();
     let (count, pid) = (number("LISTEN_FDS"), number("LISTEN_PID"));

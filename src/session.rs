@@ -3,7 +3,7 @@
 //! helper through sudo, and it passes on nothing: it runs what needs root.
 //!
 //! The wire is one JSON object per line on standard input and output
-//! (PLAN.md 3.1). The same [`Link`] carries the server's end of it.
+//! (docs/how-it-works.md 2.1). The same [`Link`] carries the server's end of it.
 
 use crate::admin;
 use crate::ops::{self, Who};
@@ -973,7 +973,7 @@ fn admin_on(ctx: &Arc<Ctx>, args: &Value) -> Result<Value, Failure> {
 
 // ---------------------------------------------------- operations
 
-/// Run an operation where it belongs. The table of PLAN.md 3.2 says who runs it.
+/// Run an operation where it belongs. The table of docs/how-it-works.md 2.2 says who runs it.
 fn op_exec(ctx: &Arc<Ctx>, name: &str, args: Value) -> Result<Value, Failure> {
     let op = ops::find(name)
         .ok_or_else(|| bad_request(format!("There is no operation called {name}.")))?;

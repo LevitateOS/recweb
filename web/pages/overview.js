@@ -1,10 +1,10 @@
-// Overview: what needs a person first. Brief 6.
+// Overview: what needs a person first.
 //
 // Every row here comes from a command: a failed unit out of system.about, a
 // mount out of disks.read, recab's own status, recupdate's own answer. Nothing
 // is worked out here that the system did not say.
 
-import { ask } from "../api.js";
+import { ask, runs } from "../api.js";
 import { el } from "../kit/dom.js";
 import { go, readAgain } from "../kit/frame.js";
 import { panel, facts, button, head, stack } from "../kit/panel.js";
@@ -22,7 +22,7 @@ import {
   withoutCommands,
 } from "../kit/roots.js";
 import { bar } from "../kit/steps.js";
-import { bytes, counted, list, quiet } from "../kit/words.js";
+import { bytes, counted, list, quiet, unqualified, when } from "../kit/words.js";
 import { filledMounts, fullMounts, mountName, rootsOf, usedPart, usedPercent } from "./disks.js";
 import { showUnit } from "./logs.js";
 
@@ -193,6 +193,32 @@ function needsPanel(rows) {
   return section;
 }
 
+// How a run that is over ended, as its own page tells it.
+function outcomeWords(end) {
+  if (typeof end?.code !== "number" && typeof end?.signal !== "number") return "Cut off";
+  if (end.code === 0) return "Finished";
+  const stopped = end.code === 143 || end.code === 23 || end.signal === 15 || end.answer?.stopped === true;
+  return stopped ? "Stopped" : "Did not work";
+}
+
+// The latest runs that are over, ended or cut off: the way back to the result
+// and the output of one that ended while nobody was looking. Newest first, as
+// the server lists them.
+function pastRunsPanel(listed) {
+  const past = (Array.isArray(listed) ? listed : []).filter((run) => run && !run.running).slice(0, 3);
+  if (!past.length) return null;
+  const section = needsPanel(
+    past.map((run) => ({
+      title: unqualified(run.title) || run.op || run.id,
+      text: `${outcomeWords(run.end)}. ${run.end ? "Ended" : "Started"} ${when(run.end ? run.end.ended : run.started)}.`,
+      action: "Open",
+      press: () => go(`/run/${run.id}`),
+    })),
+  );
+  section.prepend(el("h2", null, "Last changes"));
+  return section;
+}
+
 function barLine(name, amount, value, warn = false) {
   return el(
     "div",
@@ -219,10 +245,11 @@ function inUse(about, disks, roots) {
   }
   const mounts = Array.isArray(disks?.mounts) ? disks.mounts : [];
   const base = mounts.find((mount) => mount.target === "/");
-  if (base) {
+  // `used` is left out when df could not say; then there is no bar to draw.
+  if (base && base.used !== undefined) {
     lines.push(barLine(mountName(base, roots), `${bytes(base.used)} of ${bytes(base.size)}`, usedPart(base), usedPart(base) >= 0.9));
   }
-  const fullest = filledMounts(disks).find((mount) => mount.target !== "/");
+  const fullest = filledMounts(disks).find((mount) => mount.target !== "/" && mount.used !== undefined);
   if (fullest) {
     lines.push(
       barLine(mountName(fullest, roots), `${bytes(fullest.used)} of ${bytes(fullest.size)}`, usedPart(fullest), usedPart(fullest) >= 0.9),
@@ -258,7 +285,7 @@ export const page = {
 
   async read() {
     const about = await ask("system.about", {});
-    const [who, disks, network, release, recab, mine, everyone] = await Promise.all([
+    const [who, disks, network, release, recab, mine, everyone, listed] = await Promise.all([
       quiet(ask("system.who", {})),
       quiet(ask("disks.read", {})),
       quiet(ask("network.read", {})),
@@ -266,12 +293,13 @@ export const page = {
       about && about.roots === 2 ? quiet(ask("recab.status", {})) : Promise.resolve(null),
       quiet(ask("recipe.updates", { place: "me" })),
       quiet(ask("recipe.updates", { place: "everyone" })),
+      quiet(runs()),
     ]);
-    return { about, who, disks, network, release, recab: readStatus(recab).status, mine, everyone };
+    return { about, who, disks, network, release, recab: readStatus(recab).status, mine, everyone, listed };
   },
 
   draw(data) {
-    const { about, who, disks, network, release, recab, mine, everyone } = data;
+    const { about, who, disks, network, release, recab, mine, everyone, listed } = data;
     const roots = rootsOf(recab);
     const title = about.host || "This server";
     const clauses = [];
@@ -319,6 +347,8 @@ export const page = {
     if (needs.length) view.append(needsPanel(needs));
 
     view.append(el("div", { class: "two" }, inUse(about, disks, roots), aboutFacts(about, network, who)));
+    const past = pastRunsPanel(listed);
+    if (past) view.append(past);
     return view;
   },
 

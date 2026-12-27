@@ -1,4 +1,4 @@
-// Network. Brief 6.
+// Network.
 //
 // `network.read` says the links and the gateway. What may reach this computer
 // is the Firewall page's.

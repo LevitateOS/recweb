@@ -205,7 +205,7 @@ export function wentInto(entry) {
 export const typed = (command) =>
   /^(recab|recupdate|recipe --system|systemctl|reboot)\b/.test(command) ? `sudo ${command}` : command;
 
-// The command that takes a source away, as PLAN 3.2 says it.
+// The command that takes a source away.
 export const removeSourceCommand = (name) => `recipe source remove ${name} --package-root /var/lib/recipe`;
 
 // ---- runs --------------------------------------------------------------------

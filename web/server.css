@@ -10,7 +10,7 @@
 .rw .termbox{height:min(70vh,560px);min-height:320px;padding:6px;border:1px solid var(--hair);border-radius:4px;background:var(--sunken);overflow:hidden}
 
 /* A service's row holds Restart, Stop and Enable or Disable side by side: the
-   design's 104px cell is for its one button. */
+   kit's 104px cell is for its one button. */
 .rw .r.sv{grid-template-columns:minmax(0,1fr) 170px 130px 264px}
 @container (max-width:760px){.rw .r.sv{grid-template-columns:minmax(0,1fr) auto}}
 

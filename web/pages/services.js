@@ -1,7 +1,7 @@
-// Services. Brief 6.
+// Services.
 //
-// What systemd says, with the actions REQ-13 asks for. Stopping, restarting or
-// disabling a unit that carries this page asks first (REQ-14).
+// What systemd says, with its actions. Stopping, restarting or
+// disabling a unit that carries this page asks first.
 
 import { ask, change } from "../api.js";
 import { el } from "../kit/dom.js";

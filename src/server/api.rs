@@ -1,6 +1,6 @@
 //! `/api/*`: the operations, the runs that are followed and the terminals.
 //! Everything here needs the session cookie except `/`, the assets,
-//! `/api/hello` and `/api/sign-in` (PLAN.md 3.4).
+//! `/api/hello` and `/api/sign-in` (docs/how-it-works.md 2.4).
 
 use super::{assets, http, signin, sockets, status_for, App, Session, Transport};
 use crate::ops;
@@ -171,7 +171,7 @@ fn signed_out() -> Failure {
     Failure::new(FailureKind::NotAllowed, "Sign in first.")
 }
 
-/// The one method each path answers to (PLAN.md 3.4). None for a path that is
+/// The one method each path answers to (docs/how-it-works.md 2.4). None for a path that is
 /// not there.
 fn method_of(path: &str) -> Option<&'static str> {
     match path {
@@ -346,7 +346,7 @@ fn operation(session: &Arc<Session>, req: &http::Request) -> http::Reply {
         Err(failure) => return http::Reply::failure(400, &failure),
     };
 
-    // What carries this page is the port it was asked for on (PLAN.md 3.2).
+    // What carries this page is the port it was asked for on (docs/how-it-works.md 2.2).
     if name == "services.list" {
         if let Some(port) = port_asked(req) {
             args["port_used"] = json!(port);

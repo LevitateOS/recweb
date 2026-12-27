@@ -1,6 +1,6 @@
 // Releases on a system with one root: what it runs, whether a newer release
 // exists, installing it in place, finishing an update that stopped, and the
-// restart. The Updater app's page. Brief 5.
+// restart. The Updater app's page.
 
 import { ask, change, hello, runs } from "../api.js";
 import { el } from "../kit/dom.js";
@@ -122,10 +122,9 @@ async function askApply(version, finishing) {
     ? `The install of release ${version} stopped part of the way. It carries on from where it stopped.`
     : partly
       ? `The system itself is release ${version} already. ${unfinishedWords(known.unfinished)} ` +
-        "What is missing is downloaded and checked before any file changes."
-      : download > 0
-        ? `Release ${version} is downloaded (${bytes(download)}) and checked before any file changes.`
-        : `Release ${version} is downloaded and checked before any file changes.`;
+        "The missing programs are downloaded while installing and need the network."
+      : `The system part of release ${version}${download > 0 ? ` (${bytes(download)})` : ""} is downloaded and ` +
+        "checked before any file changes; the programs that changed are downloaded while installing and need the network.";
   replacePage(
     before({
       title: finishing || partly ? `Finish installing release ${version}?` : `Install release ${version}?`,

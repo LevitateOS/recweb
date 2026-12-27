@@ -1,4 +1,4 @@
-//! The operations a browser may ask for: the table of PLAN.md 3.2.
+//! The operations a browser may ask for: the table of docs/how-it-works.md 2.2.
 //!
 //! The rows' form, the checks of their arguments, Recipe's own rows and the
 //! sets for recab, releases, services, logs, disks and the network (recmcp's
