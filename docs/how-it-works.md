@@ -244,4 +244,4 @@ The frame asks `canLeave()` before it leaves for another address, by a link, Bac
 - **`kit/dom.js` makes elements with text nodes. `innerHTML` is not used.** Recipe text, log lines and command output come from outside.
 - `change()` and `stop()` meet `needs-admin` by opening the password question, then go on with what was pressed. Pages do not handle it.
 - `kit/before.js` is the page before a change: title, what happens, the command, Cancel and the go button. `kit/run.js` draws any run from its events.
-- A page is read when opened, on "Read again", when the browser tab comes back after 20 seconds or more, and after a run ends; never while a question is open, text is being typed or the log is followed; following keeps the newest 5,000 lines, and more once "Older lines" has read more.
+- A page is read when opened, on "Read again", when the browser tab comes back after 20 seconds or more, and after a run ends; never while a question is open, text is being typed or the log is followed; following keeps every line that was read.

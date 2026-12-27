@@ -31,18 +31,12 @@ let pending = null;
 let generation = 0;
 let ticking = false;
 
-// The most lines that stay on the page while new ones come in: a browser gets
-// slow with more. "Older lines" makes more room for what it reads.
-const MOST = 5000;
-let room = MOST;
-let dropped = false;
-// The generation whose older lines are being read now.
-let readingOlder = null;
-
 let summary = null;
 let partialNote = null;
 let pre = null;
-// The language and time zone of the times in `pre`.
+// The row of each line that was drawn, and the day it stands under, in the
+// language and time zone of `drawnIn`.
+let drawn = new WeakMap();
 let drawnIn = "";
 let olderSlot = null;
 let followSlot = null;
@@ -116,24 +110,47 @@ function lineNode(line, time) {
   return el("span", { class: "ln" }, ...children);
 }
 
-// The rows of some lines (oldest first), the newest at the top, with a heading
-// where a day begins. `above` is the day of the row they come under.
-function rows(some, time, above = "") {
+// Every row the page must show, for all lines: the newest at the top, with a
+// heading where a day begins. A line that was drawn before gives the same row
+// again. A heading belongs to the line right under it.
+function rows() {
+  const time = times();
+  if (time.place !== drawnIn) {
+    drawn = new WeakMap();
+    drawnIn = time.place;
+  }
   const nodes = [];
-  let lastDay = above;
-  for (let index = some.length - 1; index >= 0; index -= 1) {
-    const line = some[index];
-    const label = time.day(line.at);
-    if (label !== lastDay) {
-      lastDay = label;
-      nodes.push(el("span", { class: "ln" }, el("b", null, label)));
+  let lastDay = "";
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    let its = drawn.get(line);
+    if (!its) {
+      its = { day: time.day(line.at), row: lineNode(line, time), heading: null };
+      drawn.set(line, its);
     }
-    nodes.push(lineNode(line, time));
+    if (its.day !== lastDay) {
+      lastDay = its.day;
+      its.heading ??= el("span", { class: "ln" }, el("b", null, its.day));
+      nodes.push(its.heading);
+    }
+    nodes.push(its.row);
   }
   return nodes;
 }
 
-const isHeading = (row) => row?.firstElementChild?.localName === "b";
+// Make the children of `parent` exactly these nodes, in this order. The ones
+// that are there and in their place are not touched.
+function show(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of Array.from(parent.childNodes)) {
+    if (!wanted.has(child)) child.remove();
+  }
+  let at = parent.firstChild;
+  for (const node of nodes) {
+    if (node === at) at = at.nextSibling;
+    else parent.insertBefore(node, at);
+  }
+}
 
 function renderLines() {
   if (!pre) return;
@@ -147,53 +164,7 @@ function renderLines() {
     );
     return;
   }
-  const time = times();
-  drawnIn = time.place;
-  pre.replaceChildren(...rows(lines, time));
-}
-
-// Draw only the last `count` of the lines, which are new, on top of the others.
-function renderNewer(count) {
-  if (!pre) return;
-  const time = times();
-  if (count === lines.length || time.place !== drawnIn) {
-    renderLines();
-    return;
-  }
-  const first = lines.length - count;
-  const nodes = rows(lines.slice(first), time);
-  // The heading of a day that goes on moves up, above its new lines.
-  if (time.day(lines[first].at) === time.day(lines[first - 1].at) && isHeading(pre.firstElementChild)) {
-    pre.firstElementChild.remove();
-  }
-  pre.prepend(...nodes);
-}
-
-// Draw only the first `count` of the lines, which are older, under the others.
-function renderOlderLines(count) {
-  if (!pre) return;
-  const time = times();
-  if (count === lines.length || time.place !== drawnIn) {
-    renderLines();
-    return;
-  }
-  pre.append(...rows(lines.slice(0, count), time, time.day(lines[count].at)));
-}
-
-// Let go of the oldest lines when there are more than the page has room for.
-// Not while older ones are being read: those have to join on.
-function dropOldest() {
-  const extra = lines.length - room;
-  if (extra <= 0 || readingOlder === generation) return;
-  lines = lines.slice(extra);
-  oldest = lines[0].cursor || "";
-  dropped = true;
-  if (!pre) return;
-  for (let left = extra; left > 0; left -= 1) {
-    if (isHeading(pre.lastElementChild)) pre.lastElementChild.remove();
-    pre.lastElementChild.remove();
-  }
-  if (isHeading(pre.lastElementChild)) pre.lastElementChild.remove();
+  show(pre, rows());
 }
 
 function lineText(line, time) {
@@ -215,9 +186,7 @@ function updateSummary() {
   const unit = filters.unit.trim();
   const since = SINCE_WORDS[filters.since] || "";
   const count = `${lines.length} line${lines.length === 1 ? "" : "s"}`;
-  summary.textContent = `${count}${unit ? ` from ${unit}` : ""}${since ? ` since ${since}` : ""}. New lines appear at the top.${
-    dropped ? ` Only the newest ${lines.length} stay here while new ones come in; "Older lines" reads the ones before them.` : ""
-  }`;
+  summary.textContent = `${count}${unit ? ` from ${unit}` : ""}${since ? ` since ${since}` : ""}. New lines appear at the top.`;
   if (partialNote) partialNote.style.display = partial ? "" : "none";
 }
 
@@ -245,12 +214,13 @@ function stopTimer() {
 }
 
 async function loadOlder() {
-  if (!oldest || readingOlder === generation) return;
+  if (!oldest) return;
   const mine = generation;
-  readingOlder = mine;
+  const from = oldest;
   try {
-    const answer = await ask("logs.read", args({ before: oldest }), { auto: false });
-    if (mine !== generation) return;
+    const answer = await ask("logs.read", args({ before: from }), { auto: false });
+    // Pressed twice: the first answer has these lines already.
+    if (mine !== generation || from !== oldest) return;
     if (answer?.available === false) {
       flash(answer.why || "The journal is not available.");
       return;
@@ -262,15 +232,11 @@ async function loadOlder() {
     }
     lines = more.concat(lines);
     oldest = lines[0].cursor || "";
-    room = Math.max(room, lines.length);
-    dropped = false;
-    renderOlderLines(more.length);
+    renderLines();
     renderOlder();
     updateSummary();
   } catch (error) {
     flash(refusalText(error) || "The older lines could not be read.");
-  } finally {
-    if (readingOlder === mine) readingOlder = null;
   }
 }
 
@@ -282,8 +248,6 @@ function take(answer) {
   lines = available && Array.isArray(answer?.lines) ? answer.lines.slice() : [];
   oldest = lines.length > 0 ? lines[0].cursor || "" : "";
   newest = answer?.read_to || (lines.length > 0 ? lines[lines.length - 1].cursor || "" : "");
-  room = MOST;
-  dropped = false;
 }
 
 // A filter changed: read the lines again, and only the lines. The fields stay
@@ -323,8 +287,7 @@ async function tick() {
       if (fresh.length === 0) return;
       lines = lines.concat(fresh);
       if (!oldest) oldest = lines[0].cursor || "";
-      renderNewer(fresh.length);
-      dropOldest();
+      renderLines();
       renderOlder();
       updateSummary();
       if (more.length < 200) return;
