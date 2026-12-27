@@ -11,7 +11,9 @@ function linkState(link) {
   const state = String(link.state || "").toUpperCase();
   if (link.name === "lo") return el("span", { class: "dim" }, "Inside this computer");
   if (state === "UP") return el("span", null, "Connected");
-  if (state === "DOWN") return el("span", { class: "dim" }, "No cable");
+  if (state === "DOWN") return el("span", { class: "dim" }, "Not connected");
+  // Tunnels, WireGuard among them, say UNKNOWN while they work.
+  if (state === "UNKNOWN" && link.addresses?.length) return el("span", null, "On");
   return el("span", { class: "dim" }, "Unknown");
 }
 

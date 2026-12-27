@@ -113,6 +113,9 @@ function failedPanel(service, act) {
 // The unit whose buttons take the focus when the page is drawn again.
 let keepFocus = "";
 
+// The question before a change, while it is on the screen.
+let asked = null;
+
 export const page = {
   path: "/services",
 
@@ -185,16 +188,16 @@ export const page = {
 
     function askFirst(action, service) {
       const happens = [...losesWords(action), ...carriesWords(service)];
-      view.replaceChildren(
-        before({
-          title: `${verb(action)} ${service.unit}?`,
-          happens,
-          command: `systemctl ${action} -- ${service.unit}`,
-          go: `${verb(action)} it`,
-          onGo: () => runService(action, service),
-          onCancel: () => readAgain(),
-        }),
-      );
+      const question = before({
+        title: `${verb(action)} ${service.unit}?`,
+        happens,
+        command: `systemctl ${action} -- ${service.unit}`,
+        go: `${verb(action)} it`,
+        onGo: () => runService(action, service),
+        onCancel: () => readAgain(),
+      });
+      asked = question.firstElementChild;
+      view.replaceChildren(question);
     }
 
     function act(action, service) {
@@ -287,6 +290,9 @@ export const page = {
     }
     return view;
   },
+
+  // A question is not thrown away by a reading of its own.
+  holds: () => Boolean(asked?.isConnected),
 
   leave() {},
 };

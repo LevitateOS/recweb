@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-/// The cookie that names a session.
+/// The cookie that names a session, without the port (`cookie_name`).
 const COOKIE: &str = "recweb_session";
 /// How long the browser may keep the cookie; the server keeps the session 12 hours.
 const COOKIE_AGE: u64 = 12 * 60 * 60;
@@ -68,7 +68,7 @@ pub fn handle(
     }
 
     // The session cookie, or in development the address recweb printed.
-    let mut session = req.cookie(COOKIE).and_then(|token| app.session(&token));
+    let mut session = req.cookie(&cookie_name(req)).and_then(|token| app.session(&token));
     let mut set_cookie = false;
     if session.is_none() && app.dev {
         if let Some(token) = req.query_arg("token") {
@@ -159,7 +159,7 @@ pub fn handle(
     };
     if set_cookie {
         if let Some(session) = &session {
-            reply = reply.header("Set-Cookie", cookie(app, &session.token));
+            reply = reply.header("Set-Cookie", cookie(app, req, &session.token));
         }
     }
     let keep_alive = allow_keep_alive && req.keep_alive;
@@ -192,16 +192,31 @@ fn method_of(path: &str) -> Option<&'static str> {
     }
 }
 
-fn cookie(app: &App, token: &str) -> String {
+/// A browser keeps one cookie for a host, whatever the port. With the port in
+/// the name, two servers reached through SSH tunnels each keep their own.
+fn cookie_name(req: &http::Request) -> String {
+    let port = req
+        .host()
+        .and_then(|host| host.rsplit_once(':'))
+        .and_then(|(_, port)| port.parse::<u16>().ok());
+    match port {
+        Some(port) => format!("{COOKIE}_{port}"),
+        None => COOKIE.to_string(),
+    }
+}
+
+fn cookie(app: &App, req: &http::Request, token: &str) -> String {
     format!(
-        "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={COOKIE_AGE}{}",
+        "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={COOKIE_AGE}{}",
+        cookie_name(req),
         if app.secure { "; Secure" } else { "" }
     )
 }
 
-fn clear_cookie(app: &App) -> String {
+fn clear_cookie(app: &App, req: &http::Request) -> String {
     format!(
-        "{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        cookie_name(req),
         if app.secure { "; Secure" } else { "" }
     )
 }
@@ -247,7 +262,7 @@ fn sign_in(
                 thread::spawn(move || before.link.close());
             }
             http::Reply::json(200, &hello(app, Some(&session)))
-                .header("Set-Cookie", cookie(app, &session.token))
+                .header("Set-Cookie", cookie(app, req, &session.token))
         }
         Err(failure) => {
             let status = if failure.kind == FailureKind::BadPassword {
@@ -281,7 +296,7 @@ fn api(app: &Arc<App>, req: &http::Request, session: Option<&Arc<Session>>) -> h
         "/api/sign-out" => {
             app.remove(&session.token);
             session.link.close();
-            http::Reply::json(200, &hello(app, None)).header("Set-Cookie", clear_cookie(app))
+            http::Reply::json(200, &hello(app, None)).header("Set-Cookie", clear_cookie(app, req))
         }
         "/api/admin" => {
             let body = match body_object(req) {

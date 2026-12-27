@@ -22,8 +22,8 @@ const AT_ONCE_EACH: usize = 4;
 const SLOW: Duration = Duration::from_secs(4);
 
 /// The accounts being tried, by where from. One address tries an account once
-/// at a time. Another address does not count there: otherwise whoever keeps
-/// guessing a name keeps its owner out.
+/// at a time, and another address has its own turn. An IPv6 /64 counts as one
+/// address here (`source`), so the computers of one such network share it.
 #[derive(Default)]
 pub struct Limits(Mutex<HashSet<(Option<IpAddr>, String)>>);
 

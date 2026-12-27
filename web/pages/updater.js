@@ -24,11 +24,18 @@ let root = null;
 // What the card says now: a check made on this page can end an interrupted update's notice.
 let current = null;
 let interruptedSlot = null;
+// The question before a change, while it is on the screen.
+let asked = null;
 
 // ---------------------------------------------------------------- drawing
 
 function replacePage(element) {
   root.replaceChildren(element);
+}
+
+function showQuestion(question) {
+  asked = question.firstElementChild;
+  replacePage(question);
 }
 
 function show() {
@@ -125,7 +132,7 @@ async function askApply(version, finishing) {
         "The missing programs are downloaded while installing and need the network."
       : `The system part of release ${version}${download > 0 ? ` (${bytes(download)})` : ""} is downloaded and ` +
         "checked before any file changes; the programs that changed are downloaded while installing and need the network.";
-  replacePage(
+  showQuestion(
     before({
       title: finishing || partly ? `Finish installing release ${version}?` : `Install release ${version}?`,
       happens: [
@@ -153,7 +160,7 @@ async function apply() {
 }
 
 async function askRestartQuestion() {
-  replacePage(
+  showQuestion(
     await askRestart(
       { singleRoot: true },
       { onGo: () => restartNow(replacePage, () => show()), onCancel: () => show() },
@@ -206,6 +213,9 @@ export const page = {
     show();
     return root;
   },
+
+  // A question is not thrown away by a reading of its own.
+  holds: () => Boolean(asked?.isConnected),
 
   leave() {
     interruptedSlot = null;

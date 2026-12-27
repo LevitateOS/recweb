@@ -12,7 +12,7 @@ use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -47,9 +47,12 @@ pub fn server_config(dir: &Path) -> Result<Arc<ServerConfig>> {
     let left = |time: Duration| ends.is_none_or(|ends| ends > SystemTime::now() + time);
 
     match chain.and_then(|chain| configured(chain, private_key(&key)?)) {
-        Ok(_) if ours && !left(RENEW_BEFORE) => {
+        Ok(config) if ours && !left(RENEW_BEFORE) => {
             eprintln!("recweb: the certificate has expired or is about to; making a new one");
-            make(dir)
+            Ok(make(dir).unwrap_or_else(|error| {
+                eprintln!("recweb: {error:#}; going on with the old certificate");
+                config
+            }))
         }
         Ok(config) => {
             if !left(Duration::ZERO) {
@@ -97,10 +100,17 @@ fn make(dir: &Path) -> Result<Arc<ServerConfig>> {
     let signing = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let certificate = params.self_signed(&signing)?;
 
-    // The certificate first: should this end in between, it is there to say
-    // that what is missing or does not match may be made again.
-    write(&dir.join("server.crt"), 0o644, &certificate.pem())?;
-    write(&dir.join("server.key"), 0o600, &signing.serialize_pem())?;
+    // Both are written before either is put in place, so that a full disk
+    // leaves the old pair. The certificate goes first: should this end in
+    // between, it is there to say that what is missing or does not match may be
+    // made again.
+    let cert = dir.join("server.crt");
+    let key = dir.join("server.key");
+    let new_cert = write(&cert, 0o644, &certificate.pem())?;
+    let new_key = write(&key, 0o600, &signing.serialize_pem())?;
+    for (new, path) in [(new_cert, cert), (new_key, key)] {
+        fs::rename(&new, &path).with_context(|| format!("writing {}", path.display()))?;
+    }
     let key = PrivatePkcs8KeyDer::from(signing.serialize_der());
     configured(vec![certificate.der().clone()], key.into())
 }
@@ -144,9 +154,12 @@ fn civil_from_days(days: i64) -> (i32, u8, u8) {
     (year, month, day)
 }
 
-/// Put a file in place whole, with this mode from the moment it exists.
-fn write(path: &Path, mode: u32, text: &str) -> Result<()> {
-    let temporary = path.with_extension("new");
+/// Write a file whole beside `path`, with this mode from the moment it exists,
+/// and name it: renaming it over `path` puts it in place.
+fn write(path: &Path, mode: u32, text: &str) -> Result<PathBuf> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".new");
+    let temporary = PathBuf::from(temporary);
     let _ = fs::remove_file(&temporary);
     OpenOptions::new()
         .write(true)
@@ -158,8 +171,8 @@ fn write(path: &Path, mode: u32, text: &str) -> Result<()> {
             file.write_all(text.as_bytes())?;
             file.sync_all()
         })
-        .and_then(|()| fs::rename(&temporary, path))
-        .with_context(|| format!("writing {}", path.display()))
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(temporary)
 }
 
 fn read(path: &Path) -> Result<String> {

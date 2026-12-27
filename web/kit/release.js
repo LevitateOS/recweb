@@ -21,8 +21,8 @@
 //   `off`      nothing can be installed now
 //   `reinstall` false: no "Reinstall %1" button when the running release is the
 //              newest (the Updater offers none)
-//   `installedHere` { version, note }: that release is in the other root already;
-//              the note is said and the install button is not offered
+//   `installedHere(version)`  what to say when that release is in the other root
+//              already, else ""; it is said and the install button is not offered
 //
 // writeRun(id, record)
 //   The page of a run that writes a root: a copy or a release
@@ -256,7 +256,7 @@ export function releaseCard(known, { go: goWords = "", onGo, onCheck, off = fals
     };
     render();
     try {
-      const answer = await ask("release.check");
+      const answer = await ask("release.check", {}, { auto: false });
       state = parseCheck(answer);
     } catch (error) {
       state = emptyState();
@@ -285,7 +285,7 @@ export function releaseCard(known, { go: goWords = "", onGo, onCheck, off = fals
     const now = running();
     const children = [];
     let title = "Not checked yet";
-    const hereAlready = s.kind === "available" && installedHere && installedHere.version === s.version;
+    const hereAlready = s.kind === "available" && installedHere ? installedHere(s.version) : "";
 
     switch (s.kind) {
       case "not-checked": {
@@ -328,7 +328,7 @@ export function releaseCard(known, { go: goWords = "", onGo, onCheck, off = fals
             ),
           );
         }
-        if (hereAlready) children.push(el("strong", {}, installedHere.note));
+        if (hereAlready) children.push(el("strong", {}, hereAlready));
         break;
       }
       case "failed": {
@@ -429,10 +429,10 @@ export async function whatRunSaid(id) {
     await follow(id, 0, (line) => {
       if (line && line.event && ["done", "failed", "hidden_settings"].includes(line.event.event)) events.push(line.event);
     });
+    said.set(id, events);
   } catch {
-    // Not there any more.
+    // Not there any more, or the connection broke: asked again next time.
   }
-  said.set(id, events);
   return events;
 }
 
@@ -839,8 +839,10 @@ export function writeRun(id, record) {
   // The programs a copy could not put back, of the ones that page named.
   function leftBehind() {
     const known = noted().programs;
-    const text = reason();
-    return (Array.isArray(known) ? known : []).filter((one) => one && one.id && one.name && text.includes(one.name));
+    const lines = reason().split("\n");
+    return (Array.isArray(known) ? known : []).filter(
+      (one) => one && one.id && one.name && lines.some((line) => line.startsWith(`${one.name} was not carried over: `)),
+    );
   }
 
   const finishCopying = (main) => button("Finish copying", { main, onPress: () => startRun("recab.copy", {}) });

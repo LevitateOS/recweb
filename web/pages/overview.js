@@ -271,13 +271,16 @@ function aboutFacts(about, network, who) {
   return panel("This server", {}, facts(rows));
 }
 
+// The question before a restart, while it is on the screen.
+let asked = null;
+
 async function askRestartHere(view, about, recab) {
-  view.replaceChildren(
-    await askRestart(
-      { status: recab, singleRoot: about.roots !== 2 },
-      { onGo: () => restartNow((element) => view.replaceChildren(element), () => readAgain()), onCancel: () => readAgain() },
-    ),
+  const question = await askRestart(
+    { status: recab, singleRoot: about.roots !== 2 },
+    { onGo: () => restartNow((element) => view.replaceChildren(element), () => readAgain()), onCancel: () => readAgain() },
   );
+  asked = question.firstElementChild;
+  view.replaceChildren(question);
 }
 
 export const page = {
@@ -351,6 +354,9 @@ export const page = {
     if (past) view.append(past);
     return view;
   },
+
+  // A question is not thrown away by a reading of its own.
+  holds: () => Boolean(asked?.isConnected),
 
   leave() {},
 };

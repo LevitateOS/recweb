@@ -9,7 +9,7 @@
 
 import { ask, hello } from "../api.js";
 import { el } from "./dom.js";
-import { copyForAgent, panel, say } from "./panel.js";
+import { panel, say } from "./panel.js";
 import { isInternal, quiet, soft, unavailableLine } from "./words.js";
 
 // What the person is told about the password, as it is now. Asked when the
@@ -162,19 +162,6 @@ export function placesOf(everyone) {
     baseAbout:
       "The files of the system release this computer runs. A newer release replaces it as a whole; it is not updated or removed like a program. \"Check for updates\" says whether there is one.",
     basePage: many ? "/roots" : "/updater",
-
-    // System changes that were wiped from the other root and could not be
-    // written again: Recipe's error, and the facts for one's own agent.
-    notDone() {
-      return ((everyone && everyone.not_done) || []).map((entry) => {
-        const issue = `Recipe could not write ${entry.package} into ${otherWords} again after it was wiped from there.`;
-        const text = `The issue:\n${issue}\n\nThe facts:\n- Recipe's own message: ${entry.error}\n- ${entry.package} is gone from ${otherWords} because it was made a copy of ${runningWords}.\n- Recipe tries again by itself on the next system action.\n`;
-        return panel(`Not done yet: ${entry.package}`, { tone: "open" },
-          el("p", {}, `${entry.package} was written into ${otherWords} and is gone from it, because ${otherWords} was made a copy of ${runningWords}. Writing it again did not work. Recipe tries again by itself the next time you change system software.`),
-          el("p", {}, entry.error),
-          el("div", { class: "row" }, copyForAgent(() => text)));
-      });
-    },
   };
 }
 

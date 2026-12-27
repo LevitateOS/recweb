@@ -8,7 +8,7 @@
 
 import { ask, change } from "../api.js";
 import { el } from "../kit/dom.js";
-import { flash, readAgain } from "../kit/frame.js";
+import { adminIsOn, flash, readAgain } from "../kit/frame.js";
 import { button, copyForAgent, head, panel, stack } from "../kit/panel.js";
 import { before } from "../kit/before.js";
 
@@ -105,6 +105,9 @@ function field(label, attributes) {
   return [el("label", { class: "row" }, el("span", null, label), input), input];
 }
 
+// The question before a change, while it is on the screen.
+let asked = null;
+
 export const page = {
   path: "/firewall",
 
@@ -148,7 +151,7 @@ export const page = {
     async function propose(ask_, fail) {
       let preview;
       try {
-        preview = await ask("firewall.preview", ask_);
+        preview = await ask("firewall.preview", ask_, { auto: false });
       } catch (error) {
         fail(error);
         return;
@@ -156,26 +159,26 @@ export const page = {
       const happens = [preview.message];
       if (carriesPage(ask_.port)) happens.push("This page came in on this port.");
       const close = ask_.action === "close";
-      view.replaceChildren(
-        before({
-          title: `${close ? "Close" : "Open"} ${ask_.port}?`,
-          happens,
-          command: commandOf(ask_),
-          go: close ? "Close it" : "Open it",
-          onCancel: () => readAgain(),
-          onGo: async () => {
-            try {
-              const answer = await change("firewall.change", ask_);
-              flash(answer?.message || "Done.");
-              readAgain();
-            } catch (error) {
-              // The person turned down the password question.
-              if (error?.kind === "cancelled") return;
-              view.replaceChildren(head("Firewall"), failed(error, button("Back", { onPress: () => readAgain() })));
-            }
-          },
-        }),
-      );
+      const question = before({
+        title: `${close ? "Close" : "Open"} ${ask_.port}?`,
+        happens,
+        command: commandOf(ask_),
+        go: close ? "Close it" : "Open it",
+        onCancel: () => readAgain(),
+        onGo: async () => {
+          try {
+            const answer = await change("firewall.change", ask_);
+            flash(answer?.message || "Done.");
+            readAgain();
+          } catch (error) {
+            // The person turned down the password question.
+            if (error?.kind === "cancelled") return;
+            view.replaceChildren(head("Firewall"), failed(error, button("Back", { onPress: () => readAgain() })));
+          }
+        },
+      });
+      asked = question.firstElementChild;
+      view.replaceChildren(question);
     }
 
     function openEditor(preset = "") {
@@ -273,7 +276,7 @@ export const page = {
         if (port.value.trim()) asked.port = port.value.trim();
         if (from.value.trim()) asked.from = from.value.trim();
         try {
-          const found = await ask("firewall.check", asked);
+          const found = await ask("firewall.check", asked, { auto: false });
           answer.replaceChildren(
             el("p", null, found.message || ""),
             found.cause === "no_opening"
@@ -286,8 +289,15 @@ export const page = {
       },
     });
 
+    // null: recfirewall could not look, which is not the same as nothing there.
+    const unseen = () => {
+      const words = adminIsOn() ? "Not looked at" : "Not looked at: needs administrator access";
+      return el("div", { class: "r need" }, el("div", null, el("span", { class: "dim" }, words)));
+    };
+
     const refused = list(state.refused_lately);
-    if (refused.length) {
+    if (state.refused_lately === null) view.append(...part("Refused in the last hour", [unseen()]));
+    else if (refused.length) {
       view.append(
         ...part(
           "Refused in the last hour",
@@ -311,7 +321,8 @@ export const page = {
     }
 
     const others = list(state.other_rules).filter((each) => list(each.ports).length);
-    if (others.length) {
+    if (state.other_rules === null) view.append(...part("Opened by other programs", [unseen()]));
+    else if (others.length) {
       view.append(
         ...part(
           "Opened by other programs",
@@ -326,6 +337,9 @@ export const page = {
     );
     return view;
   },
+
+  // A question is not thrown away by a reading of its own.
+  holds: () => Boolean(asked?.isConnected),
 
   leave() {},
 };

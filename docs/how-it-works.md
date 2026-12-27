@@ -64,7 +64,7 @@ Besides the operations of 2.2 the helper takes these. The server sends them; no 
 | Ask | Answer, then what is pushed |
 | --- | --- |
 | `admin.on` `{password}`, `admin.off` | `{}` |
-| `runs.list` | the `run.json` of each, with `end` when there is one and `running` true while its lock is held |
+| `runs.list` | the `run.json` of each, with `end` when there is one and `running` true while its lock is held. Of `end.answer` only `{"stopped":true}` is listed; `run.follow` carries the whole answer |
 | `run.follow` `{id,from,watch}`, `run.unfollow` `{watch}` | `{}`, then `{"watch":N,"lines":[…]}` and at last `{"watch":N,"end":{…}}`. The server picks `watch` for each stream, so two streams that follow one run each get it from their own `from` |
 | `run.stop` `{id}` | `{}` |
 | `term.open` `{cols,rows}` | `{"term":3}` before anything else about it, then `{"term":3,"data":…}` (base64), `{"term":3,"busy":true}` when another program than the shell has the terminal, `{"term":3,"end":CODE}` |
@@ -206,7 +206,7 @@ Everything needs the session cookie except the assets, `/api/hello` and `/api/si
 
 An answer is the value itself, or `{"error":{…}}` as in 2.1 with 400, 401 (not signed in, or a wrong password at sign-in), 403 (`bad-password`, `not-allowed`, `needs-admin`), 404 (nothing at that address), 405 (another method than the table's; `Allow` names the right one), 409 (`refused`), 410 (`gone`) or 500.
 
-Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`; each request is answered only with the method of the table above; every `POST` and the WebSocket must carry an `Origin` equal to the host asked for; a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they arrive within 15 seconds (30 with the body); at most 256 connections are open, and 64 from one address (for IPv6, from one /64). A request without a `Host` is refused. A request the page makes by itself (reading again after a run, on coming back to the tab) carries `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback without TLS the cookie has no `Secure`, and only the hosts `localhost`, `127.0.0.1` and `[::1]` are answered, on any port, so that an SSH tunnel works and another name pointed at the machine does not. On the way out: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`, and `no-store` on `/api`. Inline styles are allowed because xterm.js writes its own; scripts never are.
+Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`, named `recweb_session_PORT` after the port in `Host` (`recweb_session` without one), so that two servers reached on one host name keep their own; each request is answered only with the method of the table above; every `POST` and the WebSocket must carry an `Origin` equal to the host asked for; a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they arrive within 15 seconds (30 with the body); at most 256 connections are open, and 64 from one address (for IPv6, from one /64). A request without a `Host` is refused. A request the page makes by itself (reading again after a run, on coming back to the tab) carries `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback without TLS the cookie has no `Secure`, and only the hosts `localhost`, `127.0.0.1` and `[::1]` are answered, on any port, so that an SSH tunnel works and another name pointed at the machine does not. On the way out: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`, and `no-store` on `/api`. Inline styles are allowed because xterm.js writes its own; scripts never are.
 
 ### 2.5 In the page
 
@@ -234,7 +234,7 @@ export const page = {
   draw(data, params) {},          // returns one element
   leave() {},                     // optional: end timers, sockets
   async canLeave() {},            // optional: false keeps the person here (a program runs in the terminal)
-  holds() {},                     // optional: true while a question is open, so the page is not read again by itself
+  holds() {},                     // optional: true while a question is open or the log is followed, so the page is not read again by itself
   forget() {},                    // optional: another person signed in; drop what was remembered
 };
 ```
@@ -244,4 +244,4 @@ The frame asks `canLeave()` before it leaves for another address, by a link, Bac
 - **`kit/dom.js` makes elements with text nodes. `innerHTML` is not used.** Recipe text, log lines and command output come from outside.
 - `change()` and `stop()` meet `needs-admin` by opening the password question, then go on with what was pressed. Pages do not handle it.
 - `kit/before.js` is the page before a change: title, what happens, the command, Cancel and the go button. `kit/run.js` draws any run from its events.
-- A page is read when opened, on "Read again", when the browser tab comes back after 20 seconds or more, and after a run ends; never while a question is open or text is being typed.
+- A page is read when opened, on "Read again", when the browser tab comes back after 20 seconds or more, and after a run ends; never while a question is open, text is being typed or the log is followed; following keeps the newest 5,000 lines, and more once "Older lines" has read more.

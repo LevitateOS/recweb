@@ -1107,9 +1107,19 @@ fn runs_list(ctx: &Arc<Ctx>) -> Result<Value, Failure> {
             let Some(record) = read_record(&path) else {
                 continue;
             };
-            let Some((running, end)) = state(&path) else {
+            let Some((running, mut end)) = state(&path) else {
                 continue;
             };
+            // The list is asked for every few seconds. Of what a command
+            // answered it needs only whether the run was stopped; the whole
+            // answer comes with following the run.
+            if let Some(end) = &mut end {
+                end.answer = end
+                    .answer
+                    .take()
+                    .filter(|answer| answer["stopped"] == true)
+                    .map(|_| json!({ "stopped": true }));
+            }
             runs.push(ListedRun {
                 record,
                 end,

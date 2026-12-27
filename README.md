@@ -66,10 +66,11 @@ this way — changing an expired password, a second factor — is said in the
 message; the person can use SSH. An account without a password is refused in
 the words of a wrong password; the journal has the reason.
 
-Every refusal takes four seconds, whatever the reason. From one address an
-account is tried once at a time, four accounts at once; 32 in all. recweb
-itself locks no account, but the system does: after five wrong passwords, also
-when they were typed at recweb, an account is locked for 15 minutes.
+Every refusal takes four seconds, whatever the reason. From one address (for
+IPv6, one /64) an account is tried once at a time, four accounts at once; 32 in
+all. recweb itself locks no account, but the system does: after five wrong
+passwords, also when they were typed at recweb, an account is locked for 15
+minutes.
 
 **Administrator access** is the second, one-time question in the top bar. It
 starts root's helper through `sudo -k -S`, and from then on changes for the
@@ -96,7 +97,8 @@ It must not run as root, with or without `--dev`. HTTPS is used on every
 address except loopback. The certificate is `/var/lib/recweb/server.crt` and
 `server.key`; without one, recweb makes one for the host name and its
 addresses, valid for two years. It looks at it when it starts: one it made
-itself is made again when less than a week is left or when it cannot be read;
+itself is made again when less than a week is left (if the new one cannot be
+written, the old one stays in use) or when it cannot be read;
 one that an administrator put there is never replaced, only reported. Plain
 HTTP on the TLS port answers with a redirect.
 

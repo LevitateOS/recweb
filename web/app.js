@@ -403,7 +403,8 @@ function signInProblem(failure) {
 }
 
 async function signOut() {
-  if (!(await mayLeave())) return;
+  // A session that ended while the person was being asked is signed out already.
+  if (!(await mayLeave()) || !state.signedIn) return;
   try {
     await api.signOut();
   } catch {
@@ -675,12 +676,23 @@ async function pollRuns() {
   }
   const active = list.filter((run) => run && !run.end && run.running !== false);
   const before = state.runs.length;
+  const ended = state.runs.filter((run) => !active.some((other) => other.id === run.id));
   state.runs = active;
   updateRunning();
-  if (active.length < before) refreshBadge();
+  runsEnded(ended.map((run) => run.id));
   if (before > 0 && active.length === 0 && state.route && state.route.path !== "/run" && !holding()) {
     readAgain(true);
   }
+}
+
+// The runs whose end the number on Installed was read for already.
+const counted = new Set();
+
+// Both the run's page and the list of runs see a run end: it is counted once.
+function runsEnded(ids) {
+  const fresh = ids.filter((id) => !counted.has(id));
+  for (const id of fresh) counted.add(id);
+  if (fresh.length) refreshBadge();
 }
 
 // The number on Installed is what Recipe says can be updated, read once after
@@ -1194,9 +1206,10 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-window.addEventListener("run-end", () => {
+window.addEventListener("run-end", (event) => {
+  // First, so that the poll below finds this run counted.
+  runsEnded([event.detail.id]);
   pollRuns();
-  refreshBadge();
 });
 
 // The state a page that asks first needs: the number of the history entry the

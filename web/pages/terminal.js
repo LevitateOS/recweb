@@ -117,7 +117,7 @@ function onText(raw) {
     return;
   }
   if (typeof message.end === "number") {
-    shellEnded(`The shell ended with code ${message.end}.`);
+    shellEnded(message.text || `The shell ended with code ${message.end}.`);
   }
 }
 
@@ -224,6 +224,9 @@ function closeShell() {
   if (closeButton) closeButton.disabled = true;
 }
 
+// The answer of the question "Leave the terminal?", while it is open.
+let openAnswer = null;
+
 export const page = {
   path: "/terminal",
 
@@ -276,6 +279,7 @@ export const page = {
     if (!busy || !askSlot) return Promise.resolve(true);
     return new Promise((resolve) => {
       const answer = (leaving) => {
+        openAnswer = null;
         askSlot.replaceChildren();
         if (!leaving && terminal) terminal.focus();
         resolve(leaving);
@@ -291,11 +295,15 @@ export const page = {
         if (event.key === "Escape") answer(false);
       });
       askSlot.replaceChildren(question);
+      openAnswer = answer;
       stay.focus();
     });
   },
 
   leave() {
+    // The frame left without the person's answer (signed out, server away):
+    // its wait ends too.
+    openAnswer?.(true);
     stopShell();
     host = null;
     askSlot = null;

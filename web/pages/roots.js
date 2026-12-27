@@ -23,6 +23,7 @@ import {
   whatRunSaid,
   whenText,
 } from "../kit/release.js";
+import { showUnit } from "./logs.js";
 import {
   bands,
   changeKey,
@@ -224,7 +225,12 @@ function stateNow() {
       notices: [
         notice(title, [words], {
           actions: [
-            button("Open its log", { onPress: () => go("/logs") }),
+            button("Open its log", {
+              onPress: () => {
+                showUnit(units[0] || "");
+                go("/logs");
+              },
+            }),
             copyForAgent(() => `${title} on root ${B}.\n${words} It did not happen on root ${O}. Failed units: ${units.join(", ")}.`),
           ],
         }),
@@ -883,7 +889,7 @@ function updates() {
     go: `Put release %1 into ${O}`,
     reinstall: true,
     off: Boolean(data.going),
-    installedHere: installedInOther(),
+    installedHere: installedInOther,
     onGo: (version, { reinstall }) => askRelease(version, { reinstall }),
   });
   if (data.known || !data.knownProblem) return card;
@@ -892,11 +898,9 @@ function updates() {
 
 // The newer release is in the other root already: what to say instead of
 // offering to install it again.
-function installedInOther() {
-  const { state } = releaseState(data.known);
-  if (state.kind !== "available") return null;
-  const there = its().some((one) => one.kind === "release" && one.to === state.version);
-  return there ? { version: state.version, note: `Release ${state.version} is already in ${other()}.` } : null;
+function installedInOther(version) {
+  const there = its().some((one) => one.kind === "release" && one.to === version);
+  return there ? `Release ${version} is already in ${other()}.` : "";
 }
 
 // What installing a release does, for the pages before it.

@@ -249,7 +249,7 @@ async function loadOlder() {
   const mine = generation;
   readingOlder = mine;
   try {
-    const answer = await ask("logs.read", args({ before: oldest }));
+    const answer = await ask("logs.read", args({ before: oldest }), { auto: false });
     if (mine !== generation) return;
     if (answer?.available === false) {
       flash(answer.why || "The journal is not available.");
@@ -291,7 +291,7 @@ function take(answer) {
 async function reload() {
   const mine = ++generation;
   try {
-    const answer = await ask("logs.read", args());
+    const answer = await ask("logs.read", args(), { auto: false });
     if (mine !== generation) return;
     take(answer);
     renderLines();
@@ -495,6 +495,9 @@ export const page = {
     view.append(el("div", { class: "row" }, olderSlot, el("span", { class: "sp" }), followSlot));
     return view;
   },
+
+  // Following is not turned off by a reading of the page's own.
+  holds: () => following,
 
   leave() {
     following = false;
