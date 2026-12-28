@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "The web console of EmberOS: software, system versions, services, logs and a terminal in the browser"
+description = "The web console of LevitateOS and EmberOS: software, system versions, services, logs and a terminal in the browser"
 repository = "https://github.com/LevitateOS/recweb"
 
 [[bin]]
