@@ -66,3 +66,15 @@ fieldset.picks legend{float:left;padding:0 0 4px;font-weight:700}
 fieldset.keep{flex-direction:column}
 .page .row.foot{justify-content:stretch}.page .row.foot>.b{flex:1 1 auto;white-space:normal;padding:6px 14px}
 }
+
+/* HTMX-native shell helpers: hide empty modal veil, inline forms, native disclosures. */
+.rw .veil:empty{display:none!important}
+.inline-form{display:inline-flex;margin:0}
+.steps-details>summary,.out-details>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center}
+.steps-details>summary::-webkit-details-marker,.out-details>summary::-webkit-details-marker{display:none}
+.steps-details>summary::after{content:" ›"}
+.steps-details[open]>summary::after{content:" ‹"}
+.fw-from{display:flex;flex-direction:column;gap:8px;margin:0;padding:8px 12px;border:1px solid var(--hair);border-radius:4px}
+.fw-from .fw-addrs{display:none}
+.fw-from:has(input[value="list"]:checked) .fw-addrs{display:flex}
+.htmx-request{opacity:.72;transition:opacity .12s ease}

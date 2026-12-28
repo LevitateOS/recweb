@@ -58,6 +58,16 @@ impl Request {
         self.header("upgrade")
             .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
     }
+
+    /// Whether the request came from HTMX.
+    pub fn is_htmx(&self) -> bool {
+        self.header("hx-request") == Some("true")
+    }
+
+    /// Whether HTMX is restoring browser history (expects full page or non-fragment).
+    pub fn is_hx_history_restore(&self) -> bool {
+        self.header("hx-history-restore-request") == Some("true")
+    }
 }
 
 fn bad(message: &str) -> io::Error {
@@ -197,6 +207,10 @@ pub fn read_request(conn: &mut Transport) -> io::Result<Option<Request>> {
 }
 
 fn parse_query(raw: &str) -> HashMap<String, String> {
+    parse_query_map(raw)
+}
+
+pub fn parse_query_map(raw: &str) -> HashMap<String, String> {
     let mut query = HashMap::new();
     for pair in raw.split('&') {
         if pair.is_empty() {
@@ -206,6 +220,27 @@ fn parse_query(raw: &str) -> HashMap<String, String> {
         query.insert(percent_decode(key), percent_decode(value));
     }
     query
+}
+
+/// Parse an `application/x-www-form-urlencoded` body into single-value map (last wins).
+pub fn parse_form(body: &[u8]) -> HashMap<String, String> {
+    parse_query_map(&String::from_utf8_lossy(body))
+}
+
+/// Parse an `application/x-www-form-urlencoded` body preserving repeated keys.
+pub fn parse_form_multi(body: &[u8]) -> HashMap<String, Vec<String>> {
+    let raw = String::from_utf8_lossy(body);
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for pair in raw.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        map.entry(percent_decode(key))
+            .or_default()
+            .push(percent_decode(value));
+    }
+    map
 }
 
 fn percent_decode(input: &str) -> String {
@@ -283,6 +318,10 @@ impl Reply {
             "text/plain; charset=utf-8",
             text.as_bytes().to_vec(),
         )
+    }
+
+    pub fn html(status: u16, html: String) -> Self {
+        Reply::new(status, "text/html; charset=utf-8", html.into_bytes())
     }
 
     /// The one shape every failure takes: `{"error":{…}}` as in docs/how-it-works.md 2.1.

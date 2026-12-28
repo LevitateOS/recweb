@@ -197,6 +197,7 @@ fn start_session(app: &App, user: String, link: Link) -> std::io::Result<Arc<Ses
         started: Instant::now(),
         admin: Mutex::new(None),
         asking: Mutex::new(()),
+        ui: Mutex::default(),
     });
     app.insert(session.clone());
     Ok(session)

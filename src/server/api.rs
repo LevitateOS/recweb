@@ -79,13 +79,41 @@ pub fn handle(
         }
     }
 
-    let path = if req.path == "/" {
-        assets::INDEX
-    } else {
-        &req.path
-    };
-    let asset = assets::find(path);
-    let public = !app.dev && (asset.is_some() || matches!(path, "/api/hello" | "/api/sign-in"));
+    let asset = assets::find(&req.path);
+    if let Some(session) = &session {
+        let by_person = req.header("x-recweb-auto") != Some("1")
+            && !req.path.ends_with("/follow")
+            && !req.path.ends_with("/events");
+        session.touch(by_person);
+    }
+
+    // Serve static assets (CSS, fonts, vendor libs, minimal local JS).
+    if let Some(asset) = asset {
+        let tag = assets::etag(asset.bytes);
+        let mut reply = if req
+            .header("if-none-match")
+            .is_some_and(|v| v.split(',').any(|t| t.trim() == tag))
+        {
+            http::Reply::new(304, asset.content_type, Vec::new()).header("ETag", tag)
+        } else {
+            http::Reply::new(200, asset.content_type, asset.bytes).header("ETag", tag)
+        };
+        if set_cookie {
+            if let Some(session) = &session {
+                reply = reply.header("Set-Cookie", make_cookie(app, req, &session.token));
+            }
+        }
+        let keep_alive = allow_keep_alive && req.keep_alive;
+        http::write_reply_keep_alive(conn, &reply, false, keep_alive)?;
+        return Ok(keep_alive);
+    }
+
+    // Non-`/api/` routes are handled by the HTMX-native server-rendered UI.
+    if !req.path.starts_with("/api/") {
+        return crate::ui::handle(app, req, conn, session.as_ref(), set_cookie, allow_keep_alive);
+    }
+
+    let public = !app.dev && matches!(req.path.as_str(), "/api/hello" | "/api/sign-in");
     if !public && session.is_none() {
         let (status, failure) = if app.dev {
             (
@@ -100,11 +128,6 @@ pub fn handle(
         };
         fail(conn, status, failure, no_store)?;
         return Ok(false);
-    }
-
-    if let Some(session) = &session {
-        let by_person = req.header("x-recweb-auto") != Some("1") && !path.ends_with("/follow");
-        session.touch(by_person);
     }
 
     // A WebSocket is not answered through `Reply`.
@@ -128,7 +151,7 @@ pub fn handle(
 
     // Following a run writes its lines as they come, so it does not go
     // through a `Reply` either.
-    if let Some((id, "follow")) = run_path(path) {
+    if let Some((id, "follow")) = run_path(&req.path) {
         let Some(session) = session else {
             fail(conn, 401, signed_out(), no_store)?;
             return Ok(false);
@@ -141,25 +164,14 @@ pub fn handle(
         return Ok(false);
     }
 
-    let mut reply = match (asset, path) {
-        (Some(asset), _) => {
-            let tag = assets::etag(asset.bytes);
-            if req
-                .header("if-none-match")
-                .is_some_and(|v| v.split(',').any(|t| t.trim() == tag))
-            {
-                http::Reply::new(304, asset.content_type, Vec::new()).header("ETag", tag)
-            } else {
-                http::Reply::new(200, asset.content_type, asset.bytes).header("ETag", tag)
-            }
-        }
-        (None, "/api/hello") => http::Reply::json(200, &hello(app, session.as_ref())),
-        (None, "/api/sign-in") => sign_in(app, req, conn.peer(), session.as_ref()),
-        (None, _) => api(app, req, session.as_ref()),
+    let mut reply = match req.path.as_str() {
+        "/api/hello" => http::Reply::json(200, &hello(app, session.as_ref())),
+        "/api/sign-in" => sign_in(app, req, conn.peer(), session.as_ref()),
+        _ => api(app, req, session.as_ref()),
     };
     if set_cookie {
         if let Some(session) = &session {
-            reply = reply.header("Set-Cookie", cookie(app, req, &session.token));
+            reply = reply.header("Set-Cookie", make_cookie(app, req, &session.token));
         }
     }
     let keep_alive = allow_keep_alive && req.keep_alive;
@@ -203,6 +215,14 @@ fn cookie_name(req: &http::Request) -> String {
         Some(port) => format!("{COOKIE}_{port}"),
         None => COOKIE.to_string(),
     }
+}
+
+pub fn make_cookie(app: &App, req: &http::Request, token: &str) -> String {
+    cookie(app, req, token)
+}
+
+pub fn make_clear_cookie(app: &App, req: &http::Request) -> String {
+    clear_cookie(app, req)
 }
 
 fn cookie(app: &App, req: &http::Request, token: &str) -> String {

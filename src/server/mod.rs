@@ -127,6 +127,8 @@ pub struct Session {
     pub admin: Mutex<Option<Instant>>,
     /// Held while a password for administrator access is tried.
     pub asking: Mutex<()>,
+    /// Per-session cache for server-rendered UI views.
+    pub ui: Mutex<crate::ui::UiState>,
 }
 
 impl Session {

@@ -1,9 +1,11 @@
 //! recweb: the desktop apps in a browser, plus the pages a server needs.
 
 mod admin;
+mod html;
 mod ops;
 mod server;
 mod session;
+mod ui;
 mod wire;
 
 use clap::{Parser, Subcommand};

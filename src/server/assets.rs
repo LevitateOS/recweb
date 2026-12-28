@@ -1,6 +1,6 @@
-//! Every file of the page, compiled into the binary. The paths are what the
-//! browser asks for, from `/`. The kit and Recipe's pages are recmcp's, at the
-//! same addresses as if they were here.
+//! Every static file of the console, compiled into the binary. The paths are
+//! what the browser asks for, from `/`. `/style.css` is reused directly from
+//! `recmcp::web::SHARED` so recweb keeps identical design tokens with Recipe.
 
 /// One served file.
 #[derive(Clone, Copy)]
@@ -10,10 +10,6 @@ pub struct Asset {
     pub bytes: &'static [u8],
 }
 
-/// The page itself.
-pub const INDEX: &str = "/index.html";
-
-const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const WOFF2: &str = "font/woff2";
@@ -32,74 +28,18 @@ macro_rules! asset {
 }
 
 pub static ASSETS: &[Asset] = &[
-    asset!("/index.html", HTML, include_bytes!("../../web/index.html")),
-    asset!("/app.js", JS, include_bytes!("../../web/app.js")),
     asset!("/server.css", CSS, include_bytes!("../../web/server.css")),
-    asset!("/api.js", JS, include_bytes!("../../web/api.js")),
+    asset!("/recweb.js", JS, include_bytes!("../../web/recweb.js")),
+    asset!("/terminal.js", JS, include_bytes!("../../web/terminal.js")),
     asset!(
-        "/kit/frame.js",
+        "/vendor/htmx.min.js",
         JS,
-        include_bytes!("../../web/kit/frame.js")
+        include_bytes!("../../web/vendor/htmx.min.js")
     ),
     asset!(
-        "/kit/shell.js",
+        "/vendor/sse.min.js",
         JS,
-        include_bytes!("../../web/kit/shell.js")
-    ),
-    asset!(
-        "/kit/release.js",
-        JS,
-        include_bytes!("../../web/kit/release.js")
-    ),
-    asset!(
-        "/kit/roots.js",
-        JS,
-        include_bytes!("../../web/kit/roots.js")
-    ),
-    asset!(
-        "/pages/roots.js",
-        JS,
-        include_bytes!("../../web/pages/roots.js")
-    ),
-    asset!(
-        "/pages/updater.js",
-        JS,
-        include_bytes!("../../web/pages/updater.js")
-    ),
-    asset!(
-        "/pages/overview.js",
-        JS,
-        include_bytes!("../../web/pages/overview.js")
-    ),
-    asset!(
-        "/pages/services.js",
-        JS,
-        include_bytes!("../../web/pages/services.js")
-    ),
-    asset!(
-        "/pages/logs.js",
-        JS,
-        include_bytes!("../../web/pages/logs.js")
-    ),
-    asset!(
-        "/pages/disks.js",
-        JS,
-        include_bytes!("../../web/pages/disks.js")
-    ),
-    asset!(
-        "/pages/network.js",
-        JS,
-        include_bytes!("../../web/pages/network.js")
-    ),
-    asset!(
-        "/pages/firewall.js",
-        JS,
-        include_bytes!("../../web/pages/firewall.js")
-    ),
-    asset!(
-        "/pages/terminal.js",
-        JS,
-        include_bytes!("../../web/pages/terminal.js")
+        include_bytes!("../../web/vendor/sse.min.js")
     ),
     asset!(
         "/vendor/xterm.mjs",
@@ -127,6 +67,16 @@ pub static ASSETS: &[Asset] = &[
         include_bytes!("../../web/fonts/noto-sans-mono.woff2")
     ),
     asset!(
+        "/vendor/LICENSE-htmx",
+        TEXT,
+        include_bytes!("../../web/vendor/LICENSE-htmx")
+    ),
+    asset!(
+        "/vendor/LICENSE-htmx-ext-sse",
+        TEXT,
+        include_bytes!("../../web/vendor/LICENSE-htmx-ext-sse")
+    ),
+    asset!(
         "/vendor/LICENSE-xterm",
         TEXT,
         include_bytes!("../../web/vendor/LICENSE-xterm")
@@ -143,17 +93,20 @@ pub static ASSETS: &[Asset] = &[
     ),
 ];
 
-/// The file a browser asked for, by the path it asked for.
+/// The static asset a browser asked for, by path.
 pub fn find(path: &str) -> Option<Asset> {
     ASSETS
         .iter()
         .find(|asset| asset.path == path)
         .copied()
         .or_else(|| {
-            let (path, bytes) = recmcp::web::SHARED.iter().find(|file| file.0 == path)?;
+            if path != "/style.css" {
+                return None;
+            }
+            let (path, bytes) = recmcp::web::SHARED.iter().find(|file| file.0 == "/style.css")?;
             Some(Asset {
                 path,
-                content_type: if path.ends_with(".css") { CSS } else { JS },
+                content_type: CSS,
                 bytes,
             })
         })

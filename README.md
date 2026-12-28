@@ -182,12 +182,14 @@ there as in any terminal. Leaving the page ends the shell.
 
 | Path | What |
 | --- | --- |
-| `src/server/` | HTTP, TLS, assets, signing in, the API and the terminals' sockets |
+| `src/server/` | HTTP, TLS, assets, signing in, the API (`/api/terminal` WebSocket and JSON endpoints) |
+| `src/html.rs` | XSS-safe HTML escaping, formatters, and reusable UI components |
+| `src/ui/` | HTMX-native server-rendered pages and fragment handlers (Recipe, A/B, Updater, Overview, Services, Logs, Disks, Network, Firewall, Terminal, Runs) |
 | `src/session.rs`, `src/admin.rs` | the person's helper and root's helper |
 | `src/ops.rs` | the list of operations a server offers; the rows themselves are in `../recmcp/src/ops.rs` and `../recmcp/src/ops/` (Recipe's, and with the feature `system` recab's, releases, services, logs, disks, the network and the firewall) |
 | `src/wire.rs` | the JSON lines between the processes; a run is `../recmcp/src/run.rs` |
-| `web/` | the page: plain ES modules, no framework and no build step; the kit and Recipe's pages are in `../recmcp/web/` |
-| `web/vendor/`, `web/fonts/` | xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |
+| `web/` | minimal static assets (`server.css`, `recweb.js`, `terminal.js`); shared design tokens (`/style.css`) come from `../recmcp/web/` |
+| `web/vendor/`, `web/fonts/` | HTMX, `htmx-ext-sse`, xterm.js with its fit add-on, Noto Sans and Noto Sans Mono, with their licences |
 | `data/` | the systemd socket and service, the sysusers entry, and the firewalld service `recweb` |
 
 ## Licence

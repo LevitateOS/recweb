@@ -208,40 +208,27 @@ An answer is the value itself, or `{"error":{…}}` as in 2.1 with 400, 401 (not
 
 Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`, named `recweb_session_PORT` after the port in `Host` (`recweb_session` without one), so that two servers reached on one host name keep their own; each request is answered only with the method of the table above; every `POST` and the WebSocket must carry an `Origin` equal to the host asked for; a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they arrive within 15 seconds (30 with the body); at most 256 connections are open, and 64 from one address (for IPv6, from one /64). A request without a `Host` is refused. A request the page makes by itself (reading again after a run, on coming back to the tab) carries `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback without TLS the cookie has no `Secure`, and only the hosts `localhost`, `127.0.0.1` and `[::1]` are answered, on any port, so that an SSH tunnel works and another name pointed at the machine does not. On the way out: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`, and `no-store` on `/api`. Inline styles are allowed because xterm.js writes its own; scripts never are.
 
-### 2.5 In the page
+### 2.5 In the page (HTMX-native server-rendered HTML)
 
-Plain ES modules, no framework, no build step, nothing fetched from elsewhere.
+recweb renders all HTML pages and fragments on the Rust server (`src/html.rs` and `src/ui/`). Every dynamic string passes through HTML escaping (`html::esc`), external links allow only `http://` and `https://`, and the browser receives strict CSP (`script-src 'self'`, no inline scripts, no `eval`). HTMX (`web/vendor/htmx.min.js`) and its SSE extension (`web/vendor/sse.min.js`) are vendored locally — nothing is fetched from CDNs.
 
 ```
-web/index.html            an empty frame
-web/server.css            the styles only recweb has
-web/app.js                the frame, the router (#/installed), signing in, administrator access
-web/api.js                ask(op,args)  change(op,args)  follow(run,from,onLine)  stop(run)
-web/kit/                  frame.js shell.js release.js roots.js
-web/pages/                roots updater overview services logs disks network firewall terminal
-web/vendor/               xterm.js and its fit add-on, with their licences
+src/html.rs               Html wrapper, esc(), formatters, panel/facts/bar/before components
+src/ui/layout.rs          full HTML shell, top bar, desktop/mobile rails, sign-in, admin modals
+src/ui/recipe.rs          /browse, /installed, /program/<name>, /sources, /storage
+src/ui/roots.rs           /roots (A/B status, bands, copy plan, clash picks, settings)
+src/ui/updater.rs         /updater (one-root release checks, interrupted updates, apply)
+src/ui/server_pages.rs    /overview, /services, /logs, /disks, /network, /firewall, /terminal
+src/ui/runs.rs            /run/<ids> and /runs/<id>/events (SSE HTML streaming)
+web/server.css            server-specific layout rules (reuses /style.css from recmcp)
+web/recweb.js             minimal helper: look toggle, clipboard copy, logs download, modal Escape/focus, lazy terminal mount, offline retry
+web/terminal.js           xterm.mjs + addon-fit.mjs WebSocket bridge to /api/terminal
+web/vendor/               htmx.min.js, sse.min.js, xterm.mjs, addon-fit.mjs, licences
 web/fonts/                Noto Sans and Noto Sans Mono, with their licence
 ```
 
-The rest of the kit (`dom.js`, `panel.js`, `table.js`, `steps.js`, `before.js`, `run.js`, `words.js`), the styles they share and Recipe's pages are in `web/` of recmcp, and are served at the same addresses. `src/server/assets.rs` lists every file that is served.
-
-A page is one module:
-
-```js
-export const page = {
-  path: "/installed",
-  async read(params) {},          // returns data; a thrown error becomes the problem panel with "Try again"
-  draw(data, params) {},          // returns one element
-  leave() {},                     // optional: end timers, sockets
-  async canLeave() {},            // optional: false keeps the person here (a program runs in the terminal)
-  holds() {},                     // optional: true while a question is open or the log is followed, so the page is not read again by itself
-  forget() {},                    // optional: another person signed in; drop what was remembered
-};
-```
-
-The frame asks `canLeave()` before it leaves for another address, by a link, Back, a typed address, `go()` or Sign out. When the answer is no it steps the history back, so that Back still works afterwards, and nothing is ended before the answer.
-
-- **`kit/dom.js` makes elements with text nodes. `innerHTML` is not used.** Recipe text, log lines and command output come from outside.
-- `change()` and `stop()` meet `needs-admin` by opening the password question, then go on with what was pressed. Pages do not handle it.
-- `kit/before.js` is the page before a change: title, what happens, the command, Cancel and the go button. `kit/run.js` draws any run from its events.
-- A page is read when opened, on "Read again", when the browser tab comes back after 20 seconds or more, and after a run ends; never while a question is open, text is being typed or the log is followed; following keeps every line that was read.
+- HTMX requests (`HX-Request: true`) swap into `#slot` with `HX-Push-Url` and update chrome (rails, badge, running button, access button, limited notice, `<title>`, status line) via `hx-swap-oob="outerHTML"`.
+- Full browser `GET` loads return the complete `<!doctype html>` document.
+- When a user action hits `needs-admin`, the server returns the admin password modal (`403`, `HX-Retarget: #veil`, `HX-Reswap: innerHTML`) with the pending request encoded in hidden fields; `POST /admin` unlocks `sudo -k -S` and replays the action server-side.
+- Live runs stream server-rendered HTML fragments over SSE (`/runs/<id>/events` via `htmx-ext-sse`, with `sse-close="done"`). Finished runs render directly without opening SSE.
+- `recmcp::web::SHARED` stays untouched; `recweb` reuses only `/style.css` from it so `recmcp`'s in-chat MCP apps continue working unchanged.
