@@ -1,5 +1,4 @@
-//! Recipe domain vocabulary, place rules, and shared reads (ported from
-//! `web/kit/shell.js` and `recmcp/web/kit/words.js`).
+//! Recipe domain vocabulary, place rules, and shared reads.
 
 use crate::html::{self, esc, url_encode, Html};
 use crate::server::Session;

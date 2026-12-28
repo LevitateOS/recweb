@@ -450,7 +450,7 @@ impl RunViewState {
         let dis = if locked { " disabled" } else { "" };
         format!(
             "<div class=\"side\">\
-               <button class=\"b\" type=\"button\"{dis} hx-post=\"/runs/{}/stop\" hx-swap=\"outerHTML\">Stop</button>\
+               <button class=\"b\" type=\"button\"{dis} hx-post=\"/runs/{}/stop\" hx-target=\"this\" hx-swap=\"outerHTML\">Stop</button>\
                <span class=\"dim\">{}</span>\
              </div>",
             esc(id),
@@ -550,7 +550,7 @@ fn write_run_verdict(
     let apply = op == "release.apply";
     let back_href = words::back_of(op);
     let back_btn = format!(
-        "<a class=\"b\" href=\"{back_href}\" hx-get=\"{back_href}\" hx-target=\"#slot\" hx-push-url=\"true\">Back</a>"
+        "<a class=\"b\" href=\"{back_href}\">Back</a>"
     );
     let code = end.code;
     let sig = end.signal;
@@ -590,7 +590,7 @@ fn write_run_verdict(
         let (title, tone, lines, actions) = match outcome {
             "done" => {
                 let restart = if state.done.as_ref().and_then(|d| d.get("restart_needed")).and_then(Value::as_bool) != Some(false) {
-                    "<a class=\"b p\" href=\"/updater/restart-ask\" hx-get=\"/updater/restart-ask\" hx-target=\"#slot\">Restart now…</a>"
+                    "<button class=\"b p\" type=\"button\" hx-get=\"/updater/restart-ask\" hx-target=\"#slot\">Restart now…</button>"
                 } else {
                     ""
                 };
@@ -637,7 +637,7 @@ fn write_run_verdict(
             format!("{o_cap} is used at the next start, once. {}", release::goes_back_by_itself(other, booted))
         };
         let restart = if state.done.as_ref().and_then(|d| d.get("restart_needed")).and_then(Value::as_bool) != Some(false) {
-            "<a class=\"b p\" href=\"/roots/restart-ask\" hx-get=\"/roots/restart-ask\" hx-target=\"#slot\">Restart now…</a>"
+            "<button class=\"b p\" type=\"button\" hx-get=\"/roots/restart-ask\" hx-target=\"#slot\">Restart now…</button>"
         } else {
             ""
         };
@@ -648,7 +648,7 @@ fn write_run_verdict(
             format!("Release {} is up to date", state.version),
             "plain",
             vec![format!("This computer already runs it. Nothing was changed, and {other} was not touched.")],
-            format!("<a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">Reinstall {}…</a>", esc(&url), esc(&url), esc(&state.version)),
+            format!("<a class=\"b\" href=\"{}\">Reinstall {}…</a>", esc(&url), esc(&state.version)),
         )
     } else if outcome == "stopped" || outcome == "cut" {
         let mut ls = Vec::new();
@@ -707,7 +707,7 @@ fn recipe_run_verdict(id: &str, record: &Value, state: &RunViewState, end: &RunE
     let op = record.get("op").and_then(Value::as_str).unwrap_or("");
     let back_href = words::back_of(op);
     let back_btn = format!(
-        "<a class=\"b\" href=\"{back_href}\" hx-get=\"{back_href}\" hx-target=\"#slot\" hx-push-url=\"true\">Back</a>"
+        "<a class=\"b\" href=\"{back_href}\">Back</a>"
     );
     let code = end.code;
     let sig = end.signal;
@@ -986,7 +986,7 @@ fn render_live_run(id: &str, record: &Value, several: bool, use_sse: bool) -> Ht
         // Beyond 4 concurrent runs, poll lightly so HTTP/1.1 connection limit is respected.
         let poll_url = format!("/runs/{}/block", url_encode(id));
         Html(format!(
-            "<section id=\"run-wrap-{}\" class=\"runblock\" data-poll-visible hx-get=\"{}\" hx-trigger=\"every 3s\" hx-headers='{{\"X-Recweb-Auto\":\"1\"}}' hx-swap=\"outerHTML\">\
+            "<section id=\"run-wrap-{}\" class=\"runblock\" data-poll-visible hx-get=\"{}\" hx-trigger=\"every 3s\" hx-headers='{{\"X-Recweb-Auto\":\"1\"}}' hx-target=\"this\" hx-swap=\"outerHTML\">\
                <div class=\"row\" style=\"gap:16px\">\
                  <span class=\"tile\" aria-hidden=\"true\">{}</span>\
                  <div style=\"flex:1 1 300px;min-width:0\"><{h_tag}>{}</{h_tag}>{}</div>\
@@ -1028,7 +1028,7 @@ pub fn page(session: &Session, ids_raw: &str) -> Result<(Html, String, String, S
         });
         let stop_all = if any_going {
             format!(
-                "<div class=\"side\"><button class=\"b\" type=\"button\" hx-post=\"/runs/{}/stop\" hx-swap=\"outerHTML\">Stop</button><span class=\"dim\">Stopping keeps what is already fetched and built.</span></div>",
+                "<div class=\"side\"><button class=\"b\" type=\"button\" hx-post=\"/runs/{}/stop\" hx-target=\"this\" hx-swap=\"outerHTML\">Stop</button><span class=\"dim\">Stopping keeps what is already fetched and built.</span></div>",
                 esc(&ids.join(","))
             )
         } else {

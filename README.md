@@ -182,7 +182,7 @@ there as in any terminal. Leaving the page ends the shell.
 
 | Path | What |
 | --- | --- |
-| `src/server/` | HTTP, TLS, assets, signing in, the API (`/api/terminal` WebSocket and JSON endpoints) |
+| `src/server/` | HTTP, TLS, assets, signing in, routing (`router.rs`), `/ui/ping`, and the `/terminal/ws` WebSocket |
 | `src/html.rs` | XSS-safe HTML escaping, formatters, and reusable UI components |
 | `src/ui/` | HTMX-native server-rendered pages and fragment handlers (Recipe, A/B, Updater, Overview, Services, Logs, Disks, Network, Firewall, Terminal, Runs) |
 | `src/session.rs`, `src/admin.rs` | the person's helper and root's helper |

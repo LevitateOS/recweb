@@ -223,8 +223,8 @@ fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
                 true,
                 String::new(),
                 vec![format!(
-                    "<a class=\"b p\" href=\"/run/{}\" hx-get=\"/run/{}\" hx-target=\"#slot\" hx-push-url=\"true\">Show how far it is</a>",
-                    esc(gid), esc(gid)
+                    "<a class=\"b p\" href=\"/run/{}\">Show how far it is</a>",
+                    esc(gid)
                 )],
             )
         } else if startup == "held_back" {
@@ -246,9 +246,8 @@ fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
             let log_href = format!("/logs?unit={}", url_encode(units.first().map(String::as_str).unwrap_or("")));
             let copy = format!("{nt} on root {booted}.\n{words_line} It did not happen on root {other}. Failed units: {}.", units.join(", "));
             let nbody = format!(
-                "<p>{}</p><div class=\"row\"><a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">Open its log</a>{}</div>",
+                "<p>{}</p><div class=\"row\"><a class=\"b\" href=\"{}\">Open its log</a>{}</div>",
                 esc(&words_line),
-                esc(&log_href),
                 esc(&log_href),
                 html::copy_for_agent(&copy).0
             );
@@ -894,7 +893,7 @@ pub fn warn_older(session: &Session) -> Result<Html, Failure> {
            <div class=\"hd\"><div><h1 tabindex=\"-1\">{}</h1><p>{}</p></div></div>\
            {panel_html}\
            <div class=\"row foot\">\
-             <a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>\
+             <a class=\"b\" href=\"/roots\">Cancel</a>\
              <button class=\"b\" type=\"button\" hx-get=\"/roots/restart-ask?pick=1&amp;older=1\" hx-target=\"#slot\">Start the older {}</button>\
              {}\
            </div>\
@@ -927,7 +926,7 @@ pub fn keep_ask(session: &Session) -> Result<Html, Failure> {
     }
     happens.push(words::admin_line(session).to_string());
     let go = html::form_button("/roots/keep", &format!("Keep {booted}"), true, false, &[], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
     Ok(html::before_page(&format!("Keep {booted}?"), &happens, "recab keep --json", &format!("Keep {booted}"), &go, &cancel))
 }
 
@@ -975,7 +974,7 @@ pub fn restart_ask(session: &Session, req: &http::Request) -> Result<Html, Failu
         ],
         "#slot",
     );
-    let cancel = Html::raw("<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
     Ok(release::ask_restart_page(
         session,
         &release::RestartAskOpts {
@@ -1059,11 +1058,22 @@ fn ask_release_view(session: &Session, s: &Value, known: Option<&Value>, version
             &[("reinstall", if reinstall { "1" } else { "0" })],
             "#slot",
         );
-        let cancel = Html::raw("<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>");
+        let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
         Ok(html::before_page(&title, &happens, &cmd, &go_lbl, &go, &cancel))
     } else {
-        plan_copy_view(session, s, known, Some((version.to_string(), reinstall)))
+        match plan_copy_view(session, s, known, Some((version.to_string(), reinstall)))? {
+            CopyPlanOutcome::Show(html) => Ok(html),
+            CopyPlanOutcome::Ready => Err(Failure::new(
+                FailureKind::Failed,
+                "Could not build the release confirmation view.",
+            )),
+        }
     }
+}
+
+pub enum CopyPlanOutcome {
+    Ready,
+    Show(Html),
 }
 
 pub fn release_ask_route(session: &Session, req: &http::Request) -> Result<Html, Failure> {
@@ -1074,20 +1084,14 @@ pub fn release_ask_route(session: &Session, req: &http::Request) -> Result<Html,
     ask_release_view(session, &s, known.as_ref(), ver, reinstall)
 }
 
-/// Start a copy or show the clash resolution screen. Returns `Ok(None)` if a run was
-/// started (caller redirects to `/run/<id>`), or `Ok(Some(html))` to show the plan page.
-pub fn copy_start(session: &Session) -> Result<Option<Html>, Failure> {
+/// Start a copy or show the clash resolution screen.
+pub fn copy_start(session: &Session) -> Result<CopyPlanOutcome, Failure> {
     let s = release::read_recab_status(Some(&session.ask("recab.status", json!({}))?))?;
     if release::copy_unfinished(&s) {
-        return Ok(None);
+        return Ok(CopyPlanOutcome::Ready);
     }
     let known = session.ask("release.known", json!({})).ok();
-    let html = plan_copy_view(session, &s, known.as_ref(), None)?;
-    if html.0.contains("data-plan-ready") {
-        // Nothing to ask: proceed directly to run.
-        return Ok(None);
-    }
-    Ok(Some(html))
+    plan_copy_view(session, &s, known.as_ref(), None)
 }
 
 fn plan_copy_view(
@@ -1095,7 +1099,7 @@ fn plan_copy_view(
     s: &Value,
     known: Option<&Value>,
     release_opt: Option<(String, bool)>,
-) -> Result<Html, Failure> {
+) -> Result<CopyPlanOutcome, Failure> {
     let answer = session.ask("recab.copy-plan", json!({}))?;
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
     let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
@@ -1187,13 +1191,13 @@ fn plan_copy_view(
             let cmd = format!("recab update {}--stop-on-stdin-close --json", if reinstall { "--reinstall " } else { "" });
             let go_lbl = if reinstall { "Reinstall it".to_string() } else { format!("Put the release in {other}") };
             let go = html::form_button("/roots/update", &go_lbl, true, false, &[("reinstall", if reinstall { "1" } else { "0" })], "#slot");
-            let cancel = Html::raw("<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>");
-            return Ok(html::before_page(&title, &happens, &cmd, &go_lbl, &go, &cancel));
+            let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
+            return Ok(CopyPlanOutcome::Show(html::before_page(&title, &happens, &cmd, &go_lbl, &go, &cancel)));
         }
-        return Ok(Html::raw("<div data-plan-ready=\"1\"></div>"));
+        return Ok(CopyPlanOutcome::Ready);
     }
 
-    Ok(render_copy_choice(s, known, &plan))
+    Ok(CopyPlanOutcome::Show(render_copy_choice(s, known, &plan)))
 }
 
 pub fn copy_plan_update(session: &Session, req: &http::Request) -> Result<Html, Failure> {
@@ -1257,7 +1261,7 @@ fn render_copy_choice(s: &Value, known: Option<&Value>, plan: &CopyPlanState) ->
                {}\
                {}\
                <div class=\"row foot\">\
-                 <a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>\
+                 <a class=\"b\" href=\"/roots\">Cancel</a>\
                  {}\
                </div>\
              </div>",
@@ -1387,7 +1391,7 @@ fn render_copy_choice(s: &Value, known: Option<&Value>, plan: &CopyPlanState) ->
            {}\
            {}\
            {}\
-           <div class=\"row foot\"><a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>{form}</div>\
+           <div class=\"row foot\"><a class=\"b\" href=\"/roots\">Cancel</a>{form}</div>\
          </div>",
         html::head_text(
             &format!("{booted} and {other} changed the same thing"),
@@ -1405,7 +1409,7 @@ pub fn reset_ask(session: &Session, req: &http::Request) -> Html {
     let path = req.query_arg("path").unwrap_or("");
     let rel = etc_relative(path);
     let go = html::form_button("/roots/settings-reset", "Use the original", true, false, &[("path", path)], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
     html::before_page(
         &format!("Use the original of {rel}?"),
         &[
@@ -1424,7 +1428,7 @@ pub fn restore_ask(session: &Session, req: &http::Request) -> Html {
     let name = req.query_arg("name").unwrap_or("");
     let since = req.query_arg("since").unwrap_or("");
     let go = html::form_button("/roots/settings-restore", "Bring back", true, false, &[("name", name)], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
     html::before_page(
         "Bring back the settings?",
         &[
@@ -1453,7 +1457,7 @@ pub fn recab_failure_page(title: &str, err: &Failure, offers: &str) -> Html {
     let copy = [title, &said, cmd].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let msg = if hidden { format!("{words} All of it is under Output.") } else { words };
     let body = format!(
-        "<p>{}</p><div class=\"row\">{}{offers}<a class=\"b\" href=\"/roots\" hx-get=\"/roots\" hx-target=\"#slot\">Back</a></div>",
+        "<p>{}</p><div class=\"row\">{}{offers}<a class=\"b\" href=\"/roots\">Back</a></div>",
         esc(&msg),
         html::copy_for_agent(&copy).0
     );

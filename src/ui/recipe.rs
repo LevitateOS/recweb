@@ -63,13 +63,46 @@ pub fn browse(session: &Session, req: &http::Request) -> Result<(Html, String, S
     Ok((content, title, status_text))
 }
 
+fn browse_heading(active_origins: &[&Value], q: &str, category: &str, source: &str) -> (String, String) {
+    let header_title = if !q.is_empty() {
+        format!("Search: {q}")
+    } else if !category.is_empty() {
+        words::category_title(category).to_string()
+    } else {
+        "All software".to_string()
+    };
+    let mut sub = String::new();
+    if !q.is_empty() && !category.is_empty() {
+        sub.push_str(&format!("Only in {}. ", words::category_title(category)));
+    }
+    if let Some(o) = active_origins.iter().find(|o| o.get("name").and_then(Value::as_str) == Some(source)) {
+        sub.push_str(&format!("Only what {} has. ", words::origin_name(o)));
+    }
+    sub.push_str("Each one is installed from a recipe you can read.");
+    (header_title, sub)
+}
+
 pub fn browse_list(session: &Session, req: &http::Request) -> Result<Html, Failure> {
     let list = session.ask("recipe.list", json!({}))?;
     let read = words::read_places(session)?;
     let q = req.query_arg("q").unwrap_or("").trim();
     let category = req.query_arg("category").unwrap_or("").trim();
     let source = req.query_arg("source").unwrap_or("").trim();
-    Ok(render_browse_results(&list, &read, q, category, source))
+    let origins: Vec<&Value> = list
+        .get("sources")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    let (header_title, sub) = browse_heading(&origins, q, category, source);
+    let mut out = render_browse_results(&list, &read, q, category, source).into_string();
+    out.push_str(&format!(
+        "<h1 id=\"browse-title\" hx-swap-oob=\"outerHTML\">{}</h1>\
+         <p id=\"browse-sub\" class=\"dim\" hx-swap-oob=\"outerHTML\">{}</p>",
+        esc(&header_title),
+        esc(&sub)
+    ));
+    Ok(Html(out))
 }
 
 fn render_browse(list: &Value, read: &ReadPlaces, q: &str, category: &str, source: &str) -> Html {
@@ -132,21 +165,7 @@ fn render_browse(list: &Value, read: &ReadPlaces, q: &str, category: &str, sourc
     }
 
     let results = render_browse_results(list, read, q, category, source);
-    let header_title = if !q.is_empty() {
-        format!("Search: {q}")
-    } else if !category.is_empty() {
-        words::category_title(category).to_string()
-    } else {
-        "All software".to_string()
-    };
-    let mut sub = String::new();
-    if !q.is_empty() && !category.is_empty() {
-        sub.push_str(&format!("Only in {}. ", words::category_title(category)));
-    }
-    if let Some(o) = active_origins.iter().find(|o| o.get("name").and_then(Value::as_str) == Some(source)) {
-        sub.push_str(&format!("Only what {} has. ", words::origin_name(o)));
-    }
-    sub.push_str("Each one is installed from a recipe you can read.");
+    let (header_title, sub) = browse_heading(&active_origins, q, category, source);
 
     Html(format!(
         "<div class=\"stack\">\
@@ -282,8 +301,7 @@ fn render_browse_results(list: &Value, read: &ReadPlaces, q: &str, category: &st
         };
 
         let mut words_col = format!(
-            "<div><a href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\"><strong>{}</strong></a><p>{}</p>",
-            esc(&path),
+            "<div><a href=\"{}\"><strong>{}</strong></a><p>{}</p>",
             esc(&path),
             esc(&html::cut(title, 80)),
             esc(&html::cut(desc, 300))
@@ -307,8 +325,7 @@ fn render_browse_results(list: &Value, read: &ReadPlaces, q: &str, category: &st
         let end_col = if let Some((u, place)) = update {
             if words::update_asks_more(u) {
                 format!(
-                    "<a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\" title=\"May use more than before. Read what changes, then press Update.\">Update</a>",
-                    esc(&path),
+                    "<a class=\"b\" href=\"{}\" title=\"May use more than before. Read what changes, then press Update.\">Update</a>",
                     esc(&path)
                 )
             } else {
@@ -647,8 +664,7 @@ fn render_installed(
                 "See what it asks".to_string()
             };
             side.push_str(&format!(
-                "<a class=\"l\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">{}</a>",
-                esc(&p),
+                "<a class=\"l\" href=\"{}\">{}</a>",
                 esc(&p),
                 esc(&lbl)
             ));
@@ -813,7 +829,7 @@ fn render_installed(
         out.push_str(&html::panel(
             Some("Nothing installed from recipes yet"),
             "plain",
-            &Html("<p class=\"dim\">Everything installed here comes from a recipe. Browse shows what there is to install.</p><div class=\"row\"><a class=\"b\" href=\"/browse\" hx-get=\"/browse\" hx-target=\"#slot\" hx-push-url=\"true\">Browse the catalog</a></div>".to_string()),
+            &Html("<p class=\"dim\">Everything installed here comes from a recipe. Browse shows what there is to install.</p><div class=\"row\"><a class=\"b\" href=\"/browse\">Browse the catalog</a></div>".to_string()),
         ).0);
     }
 
@@ -874,19 +890,18 @@ fn render_installed(
         if !is_base {
             let p = words::program_path(iname);
             body.push_str(&format!(
-                "<a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">Its page</a>",
-                esc(&p),
+                "<a class=\"b\" href=\"{}\">Its page</a>",
                 esc(&p)
             ));
         } else {
             let bp = places.base_page();
             body.push_str(&format!(
-                "<a class=\"b p\" href=\"{bp}\" hx-get=\"{bp}\" hx-target=\"#slot\" hx-push-url=\"true\">Check for updates</a>"
+                "<a class=\"b p\" href=\"{bp}\">Check for updates</a>"
             ));
         }
         if !is_base && blocked.is_empty() {
             let ask_url = format!(
-                "/recipe/remove-ask?name={}&place={}&version={}",
+                "/recipe/remove-ask?name={}&place={}&version={}&from=installed",
                 url_encode(iname),
                 url_encode(place),
                 url_encode(ver)
@@ -900,8 +915,7 @@ fn render_installed(
             if words::update_asks_more(u) {
                 let p = words::program_path(iname);
                 body.push_str(&format!(
-                    "<a class=\"b p\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">Update</a>",
-                    esc(&p),
+                    "<a class=\"b p\" href=\"{}\">Update</a>",
                     esc(&p)
                 ));
             } else {
@@ -1054,17 +1068,17 @@ fn render_program(
         // Installed software outlives its recipe: receipt view.
         if held.is_empty() {
             return Html(format!(
-                "<div class=\"stack\"><a class=\"back\" href=\"/browse\" hx-get=\"/browse\" hx-target=\"#slot\" hx-push-url=\"true\">‹ All software</a>{}</div>",
+                "<div class=\"stack\"><a class=\"back\" href=\"/browse\">‹ All software</a>{}</div>",
                 html::panel(
                     Some(&format!("There is no program called {name}")),
                     "wrong",
-                    &Html("<p>No recipe has this name, and nothing installed has it. Browse lists what there is.</p><div class=\"row\"><a class=\"b\" href=\"/browse\" hx-get=\"/browse\" hx-target=\"#slot\" hx-push-url=\"true\">Browse the catalog</a></div>".to_string()),
+                    &Html("<p>No recipe has this name, and nothing installed has it. Browse lists what there is.</p><div class=\"row\"><a class=\"b\" href=\"/browse\">Browse the catalog</a></div>".to_string()),
                 ).0
             ));
         }
         let ver = held[0].1.get("version").and_then(Value::as_str).unwrap_or("");
         let mut out = format!(
-            "<div class=\"stack\"><a class=\"back\" href=\"/installed\" hx-get=\"/installed\" hx-target=\"#slot\" hx-push-url=\"true\">‹ Installed</a>\
+            "<div class=\"stack\"><a class=\"back\" href=\"/installed\">‹ Installed</a>\
              <div class=\"hd\" style=\"align-items:flex-start;gap:16px\">\
                <span class=\"tile big\" aria-hidden=\"true\">{}</span>\
                <div style=\"flex:1 1 360px\"><h1>{}</h1><p>Its recipe is gone: no recipe for it is in the collection or in the sources any more. This page says what its receipt says.</p><p class=\"dim\">Version {}</p></div>\
@@ -1220,14 +1234,16 @@ fn render_program(
             "Update".to_string()
         };
         let p_arg = if *place == "me" { "me" } else { "everyone" };
+        let inc = if *place == "me" { Some("#program-keep") } else { None };
         actions.push_str(
-            &html::form_button(
+            &html::form_button_inc(
                 "/recipe/update",
                 &label,
                 true,
                 false,
                 &[("place", p_arg), ("name", &named)],
                 "#slot",
+                inc,
             )
             .0,
         );
@@ -1251,14 +1267,16 @@ fn render_program(
         } else {
             "Install".to_string()
         };
+        let inc = if chosen_place == "me" { Some("#program-keep") } else { None };
         actions.push_str(
-            &html::form_button(
+            &html::form_button_inc(
                 "/recipe/install",
                 &label,
                 true,
                 false,
                 &[("place", chosen_place), ("name", &named)],
                 "#slot",
+                inc,
             )
             .0,
         );
@@ -1310,7 +1328,7 @@ fn render_program(
     let tile = title.chars().next().map(|c| c.to_lowercase().to_string()).unwrap_or_default();
     let mut out = format!(
         "<div class=\"stack\">\
-           <a class=\"back\" href=\"/browse\" hx-get=\"/browse\" hx-target=\"#slot\" hx-push-url=\"true\">‹ All software</a>\
+           <a class=\"back\" href=\"/browse\">‹ All software</a>\
            <div class=\"hd\" style=\"align-items:flex-start;gap:16px\">\
              <span class=\"tile big\" aria-hidden=\"true\">{}</span>\
              {prose}\
@@ -1668,7 +1686,7 @@ fn render_program(
                <div class=\"row\">{} {}</div>\
              </div>",
             esc(&html::bytes(held_b)),
-            html::form_button("/recipe/step", "Build", false, false, &[("step", "build"), ("name", &named)], "#slot").0,
+            html::form_button_inc("/recipe/step", "Build", false, false, &[("step", "build"), ("name", &named)], "#slot", Some("#program-keep")).0,
             html::form_button("/recipe/cleanup", "Remove the build", false, held_b == 0, &[("name", &named), ("what", "build")], "#slot").0
         ));
     }
@@ -1823,9 +1841,9 @@ fn render_sources(list: &Value, add_open: bool) -> Html {
 
     let fetch_all = html::form_button("/sources/refresh", "Fetch all again", false, false, &[], "#slot");
     let add_toggle = if add_open {
-        "<a class=\"b\" href=\"/sources\" hx-get=\"/sources\" hx-target=\"#slot\">Add a source…</a>"
+        "<a class=\"b\" href=\"/sources\">Add a source…</a>"
     } else {
-        "<a class=\"b\" href=\"/sources?add=1\" hx-get=\"/sources?add=1\" hx-target=\"#slot\">Add a source…</a>"
+        "<a class=\"b\" href=\"/sources?add=1\">Add a source…</a>"
     };
     let mut out = format!(
         "<div class=\"stack\">{}",
@@ -1863,7 +1881,7 @@ fn render_sources(list: &Value, add_open: bool) -> Html {
         let body = format!(
             "<p>An agent that writes or fixes recipes must be pointed at the recipes root: the folder whose recipes Recipe really reads. Copy for agent gives it that folder and how a recipe is written.</p>\
              <div class=\"row\">\
-               <a class=\"b\" href=\"/sources?add=1\" hx-get=\"/sources?add=1\" hx-target=\"#slot\">Add my recipe folder…</a>\
+               <a class=\"b\" href=\"/sources?add=1\">Add my recipe folder…</a>\
                {}\
              </div>",
             html::copy_for_agent(&copy).0
@@ -1899,8 +1917,7 @@ fn render_sources(list: &Value, add_open: bool) -> Html {
         if count > 0 {
             let b_url = format!("/browse?source={}", url_encode(oname));
             acts.push_str(&format!(
-                "<a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">Show its recipes</a>",
-                esc(&b_url),
+                "<a class=\"b\" href=\"{}\">Show its recipes</a>",
                 esc(&b_url)
             ));
         }
@@ -2040,7 +2057,7 @@ pub fn storage(session: &Session) -> Result<(Html, String, String), Failure> {
         };
         let programs = kind.get("programs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
         let action = match kname {
-            "installed" => "<a class=\"b\" href=\"/installed\" hx-get=\"/installed\" hx-target=\"#slot\" hx-push-url=\"true\">Show what is installed</a>".to_string(),
+            "installed" => "<a class=\"b\" href=\"/installed\">Show what is installed</a>".to_string(),
             "build_image" => html::form_button("/recipe/remove-image", "Remove", false, !removable || b == 0, &[], "#slot").0,
             "logs" => html::form_button("/recipe/cleanup-logs", "Remove", false, !removable || b == 0, &[], "#slot").0,
             "downloaded" => html::form_button("/recipe/cleanup", "Remove", false, !removable || b == 0, &[("what", "downloads")], "#slot").0,
@@ -2213,8 +2230,7 @@ pub fn remove_ask(session: &Session, req: &http::Request) -> Result<Html, Failur
         words::program_path(name)
     };
     let cancel = Html(format!(
-        "<a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\">Cancel</a>",
-        esc(&back_url),
+        "<a class=\"b\" href=\"{}\">Cancel</a>",
         esc(&back_url)
     ));
     Ok(html::before_page(
@@ -2246,8 +2262,7 @@ pub fn cleanup_ask(session: &Session, req: &http::Request) -> Result<Html, Failu
     );
     let back_url = words::program_path(name);
     let cancel = Html(format!(
-        "<a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\">Cancel</a>",
-        esc(&back_url),
+        "<a class=\"b\" href=\"{}\">Cancel</a>",
         esc(&back_url)
     ));
     Ok(html::before_page(
@@ -2277,7 +2292,7 @@ pub fn source_remove_ask(session: &Session, req: &http::Request) -> Result<Html,
         &[("name", name)],
         "#slot",
     );
-    let cancel = Html::raw("<a class=\"b\" href=\"/sources\" hx-get=\"/sources\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/sources\">Cancel</a>");
     Ok(html::before_page(
         &format!("Remove the source {display}?"),
         &[

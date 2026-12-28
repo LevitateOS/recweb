@@ -1,5 +1,4 @@
-//! Shared release state, update card, restart confirmation, and recab status helpers
-//! (ported from `web/kit/release.js` and `web/kit/roots.js`).
+//! Shared release state, update card, restart confirmation, and recab status helpers.
 
 use crate::html::{self, esc, Html};
 use crate::server::Session;

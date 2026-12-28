@@ -37,7 +37,7 @@ const CLOSE_NORMAL: u16 = 1000;
 const CLOSE_PROTOCOL: u16 = 1002;
 const CLOSE_TOO_LARGE: u16 = 1009;
 
-/// Serve `/api/terminal` once the request is known to be one.
+/// Serve `/terminal/ws` once the request is known to be one.
 pub fn terminal(
     req: &http::Request,
     conn: &mut Transport,

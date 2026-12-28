@@ -34,11 +34,10 @@ pub struct UiState {
     pub recab_plan: Option<roots::CopyPlanState>,
     pub run_said: HashMap<String, Vec<Value>>,
     pub runs_seen_ended: HashSet<String>,
-    pub runs_active_count: usize,
 }
 
-/// Handle a non-`/api/*` UI request. Assumes `host_answers` and `same_origin` (for POST)
-/// have already been checked by `server::api::handle`.
+/// Handle a UI request. Assumes `host_answers` and `same_origin` (for POST)
+/// have already been checked by `server::router::handle`.
 pub fn handle(
     app: &Arc<App>,
     req: &http::Request,
@@ -100,7 +99,7 @@ pub fn handle(
 
     let mut reply = dispatch_signed_in(app, req, session, is_hx && !req.is_hx_history_restore());
     if set_cookie {
-        reply = reply.header("Set-Cookie", crate::server::api::make_cookie(app, req, &session.token));
+        reply = reply.header("Set-Cookie", crate::server::router::make_cookie(app, req, &session.token));
     }
     http::write_reply_keep_alive(conn, &reply, true, keep_alive)?;
     Ok(keep_alive)
@@ -120,7 +119,7 @@ fn handle_sign_in(
             if let Some(old) = before.and_then(|b| app.remove(&b.token)) {
                 thread::spawn(move || old.link.close());
             }
-            let cookie = crate::server::api::make_cookie(app, req, &session.token);
+            let cookie = crate::server::router::make_cookie(app, req, &session.token);
             if req.is_htmx() {
                 http::Reply::html(200, String::new())
                     .header("Set-Cookie", cookie)
@@ -223,20 +222,16 @@ fn needs_admin_reply(
 fn run_redirect(app: &Arc<App>, req: &http::Request, session: &Arc<Session>, run_id: &str) -> http::Reply {
     let path = format!("/run/{run_id}");
     if req.is_htmx() {
-        let mut synthetic_headers = req.headers.clone();
-        synthetic_headers.insert("hx-request".to_string(), "true".to_string());
-        let syn = http::Request {
-            method: "GET".to_string(),
-            target: path.clone(),
-            path: path.clone(),
-            query: HashMap::new(),
-            headers: synthetic_headers,
-            body: Vec::new(),
-            keep_alive: req.keep_alive,
-        };
-        dispatch_signed_in(app, &syn, session, true)
-            .header("HX-Retarget", "#slot")
-            .header("HX-Reswap", "innerHTML")
+        match runs::page(session, run_id) {
+            Ok((html, title, status_text, active_nav)) => {
+                render_page_reply(app, session, true, &active_nav, Some(&path), Ok((html, title, status_text)), &path)
+            }
+            Err(err) => {
+                render_page_reply(app, session, true, "/installed", Some(&path), Err(err), &path)
+            }
+        }
+        .header("HX-Retarget", "#slot")
+        .header("HX-Reswap", "innerHTML")
     } else {
         http::Reply::redirect(303, path)
     }
@@ -300,7 +295,7 @@ fn dispatch_signed_in(
             let link = session.link.clone();
             thread::spawn(move || link.close());
             http::Reply::html(200, String::new())
-                .header("Set-Cookie", crate::server::api::make_clear_cookie(app, req))
+                .header("Set-Cookie", crate::server::router::make_clear_cookie(app, req))
                 .header("HX-Redirect", "/sign-in")
         }
         ("GET", "/ui/empty") => http::Reply::html(200, String::new()),
@@ -421,7 +416,13 @@ fn dispatch_signed_in(
             let form = http::parse_form(&req.body);
             let place = form.get("place").map(String::as_str).unwrap_or("me");
             let name = form.get("name").map(String::as_str).unwrap_or("");
-            start_run_reply(app, req, session, "recipe.update", json!({ "place": place, "names": [name] }))
+            let mut args = json!({ "place": place, "names": [name] });
+            if place == "me" {
+                if let Some(k) = form.get("keep") {
+                    args["keep"] = json!(k == "1" || k == "true" || k == "on");
+                }
+            }
+            start_run_reply(app, req, session, "recipe.update", args)
         }
         ("POST", "/recipe/update-all") => {
             let multi = http::parse_form_multi(&req.body);
@@ -463,7 +464,13 @@ fn dispatch_signed_in(
             let step = form.get("step").map(String::as_str).unwrap_or("download");
             let name = form.get("name").map(String::as_str).unwrap_or("");
             let op = if step == "build" { "recipe.build" } else { "recipe.download" };
-            start_run_reply(app, req, session, op, json!({ "name": name }))
+            let mut args = json!({ "name": name });
+            if step == "build" {
+                if let Some(k) = form.get("keep") {
+                    args["keep"] = json!(k == "1" || k == "true" || k == "on");
+                }
+            }
+            start_run_reply(app, req, session, op, args)
         }
         ("POST", "/recipe/cleanup") => {
             let form = http::parse_form(&req.body);
@@ -618,8 +625,8 @@ fn dispatch_signed_in(
             Err(err) => http::Reply::html(status_for(&err), roots::recab_failure_page("The update is not possible", &err, "").into_string()),
         },
         ("POST", "/roots/copy-start") => match roots::copy_start(session) {
-            Ok(Some(html)) => http::Reply::html(200, html.into_string()),
-            Ok(None) => {
+            Ok(roots::CopyPlanOutcome::Show(html)) => http::Reply::html(200, html.into_string()),
+            Ok(roots::CopyPlanOutcome::Ready) => {
                 if let Ok(mut ui) = session.ui.lock() { ui.recab_compared = None; }
                 start_run_reply(app, req, session, "recab.copy", json!({}))
             }
@@ -734,10 +741,25 @@ fn dispatch_signed_in(
             let form = http::parse_form(&req.body);
             let action = form.get("action").map(String::as_str).unwrap_or("");
             let unit = form.get("unit").map(String::as_str).unwrap_or("");
+            let mut filtered_query = req.query.clone();
+            for key in ["q", "state"] {
+                if let Some(val) = form.get(key) {
+                    filtered_query.insert(key.to_string(), val.clone());
+                }
+            }
+            let filtered_req = http::Request {
+                method: req.method.clone(),
+                target: req.target.clone(),
+                path: req.path.clone(),
+                query: filtered_query,
+                headers: req.headers.clone(),
+                body: Vec::new(),
+                keep_alive: req.keep_alive,
+            };
             match session.ask("services.do", json!({ "action": action, "unit": unit })) {
                 Ok(_) => {
                     let msg = format!("Action sent for {unit}.");
-                    let res = server_pages::services(session, req, Some(&msg));
+                    let res = server_pages::services(session, &filtered_req, Some(&msg));
                     render_page_reply(app, session, true, "/services", None, res, "/services")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
@@ -746,7 +768,7 @@ fn dispatch_signed_in(
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
                     let msg = html::refusal_text(&err);
-                    let res = server_pages::services(session, req, Some(&msg));
+                    let res = server_pages::services(session, &filtered_req, Some(&msg));
                     render_page_reply(app, session, true, "/services", None, res, "/services")
                 }
             }
@@ -943,7 +965,44 @@ fn handle_admin_on(app: &Arc<App>, req: &http::Request, session: &Arc<Session>) 
         }
     }
 
-    // No pending action: close veil and update chrome.
+    // No pending action: re-render the current page if safe so admin-gated controls update immediately.
+    if let Some(current_raw) = req.header("hx-current-url") {
+        let rel = if let Some((_, after_scheme)) = current_raw.split_once("://") {
+            after_scheme.find('/').map_or("/", |idx| &after_scheme[idx..])
+        } else {
+            current_raw
+        };
+        let rel_no_hash = rel.split('#').next().unwrap_or(rel);
+        if let Some(safe) = html::safe_relative_path(rel_no_hash) {
+            let (clean_path, qs) = safe.split_once('?').unwrap_or((safe, ""));
+            if !matches!(clean_path, "/terminal" | "/sign-in" | "/sign-out" | "/admin")
+                && !clean_path.starts_with("/run/")
+            {
+                let mut syn_headers = req.headers.clone();
+                syn_headers.insert("hx-request".to_string(), "true".to_string());
+                let syn = http::Request {
+                    method: "GET".to_string(),
+                    target: safe.to_string(),
+                    path: clean_path.to_string(),
+                    query: http::parse_query_map(qs),
+                    headers: syn_headers,
+                    body: Vec::new(),
+                    keep_alive: req.keep_alive,
+                };
+                let mut refreshed = dispatch_signed_in(app, &syn, session, true);
+                let clear_veil = "<div id=\"veil\" class=\"veil\" hx-swap-oob=\"outerHTML\"></div>";
+                let mut body = String::from_utf8_lossy(&refreshed.body).into_owned();
+                body.push_str(&oob_bar);
+                body.push_str(clear_veil);
+                refreshed.body = body.into_bytes();
+                return refreshed
+                    .header("HX-Retarget", "#slot")
+                    .header("HX-Reswap", "innerHTML");
+            }
+        }
+    }
+
+    // Fallback: close veil and update chrome.
     http::Reply::html(200, oob_bar)
 }
 
@@ -971,7 +1030,6 @@ fn handle_poll(app: &Arc<App>, session: &Session) -> http::Reply {
                 newly_ended = true;
             }
         }
-        ui.runs_active_count = active.len();
     }
     let mut out = format!(
         "{}{}{}",

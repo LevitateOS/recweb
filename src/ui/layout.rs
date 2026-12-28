@@ -80,7 +80,7 @@ pub fn render_rail(app: &App, id: &str, label: &str, active_path: &str, badge: u
                 String::new()
             };
             out.push_str(&format!(
-                "<a href=\"{href}\" hx-get=\"{href}\" hx-target=\"#slot\" hx-push-url=\"true\"{cls}><span>{title}</span>{badge_html}</a>"
+                "<a href=\"{href}\"{cls}><span>{title}</span>{badge_html}</a>"
             ));
         }
     }
@@ -138,8 +138,7 @@ pub fn render_running_btn(active_runs: &[Value], oob: bool) -> Html {
         if count == 1 { "it" } else { "them" }
     );
     Html(format!(
-        "<a id=\"running-btn\" class=\"acc run\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\" aria-label=\"{}\" title=\"{}\"{oob_attr}><span class=\"hp\">{}</span><span class=\"pp\">{count} running</span></a>",
-        esc(&href),
+        "<a id=\"running-btn\" class=\"acc run\" href=\"{}\" aria-label=\"{}\" title=\"{}\"{oob_attr}><span class=\"hp\">{}</span><span class=\"pp\">{count} running</span></a>",
         esc(&href),
         esc(&aria),
         esc(&title_str),
@@ -278,17 +277,17 @@ pub fn page_document(app: &App, session: &Session, opts: &ChromeOpts<'_>, conten
         "<!doctype html>\
          <html lang=\"en\"><head>{}</head>\
          <body>\
-         <div id=\"rw-root\" class=\"rw rel {look} dark\" data-look=\"{look}\">\
+         <div id=\"rw-root\" class=\"rw rel {look} dark\" data-look=\"{look}\" hx-boost=\"true\" hx-target=\"#slot\" hx-swap=\"innerHTML\">\
          <a class=\"skiplink\" href=\"#page\">Skip to the page</a>\
          <header class=\"top\">\
-           <a class=\"id\" href=\"/overview\" hx-get=\"/overview\" hx-target=\"#slot\" hx-push-url=\"true\">\
+           <a class=\"id\" href=\"/overview\">\
              {}<span><b>{}</b><span class=\"who\">{}</span></span>\
            </a>\
            <span class=\"sp hp\"></span>\
            {}\
            {}\
            <span class=\"who\">{}</span>\
-           <button class=\"acc out\" type=\"button\" hx-post=\"/sign-out\">Sign out</button>\
+           <button class=\"acc out\" type=\"button\" hx-post=\"/sign-out\" hx-swap=\"none\">Sign out</button>\
          </header>\
          <details class=\"mbtn\" id=\"mobile-menu\"><summary>Pages</summary>{}</details>\
          <div class=\"body\">\
@@ -302,7 +301,7 @@ pub fn page_document(app: &App, session: &Session, opts: &ChromeOpts<'_>, conten
            {}\
            {}\
            <span class=\"sp\"></span>\
-           <a href=\"{release_href}\" hx-get=\"{release_href}\" hx-target=\"#slot\" hx-push-url=\"true\">Check for updates</a>\
+           <a href=\"{release_href}\">Check for updates</a>\
            <button id=\"look-btn\" type=\"button\" data-toggle-look>Light look</button>\
          </footer>\
          <div id=\"veil\" class=\"veil\"></div>\

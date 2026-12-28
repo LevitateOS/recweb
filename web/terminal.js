@@ -207,7 +207,7 @@ export function mount() {
   });
 
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const current = new WebSocket(`${scheme}//${location.host}/api/terminal`);
+  const current = new WebSocket(`${scheme}//${location.host}/terminal/ws`);
   socket = current;
   current.binaryType = "arraybuffer";
   const ready = () => {

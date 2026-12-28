@@ -1,10 +1,10 @@
-//! The web server: the listener, TLS, requests, assets, signing in, the API
-//! and sockets. It faces the network and can do nothing by itself; every
-//! question goes down to a [`session::Link`].
+//! The web server: the listener, TLS, HTTP framing, static assets, signing in,
+//! request routing, and the terminal WebSocket. It faces the network and can do
+//! nothing by itself; every question goes down to a [`session::Link`].
 
-pub mod api;
 pub mod assets;
 pub mod http;
+pub mod router;
 pub mod signin;
 pub mod sockets;
 pub mod tls;
@@ -38,10 +38,9 @@ const STREAM_WRITE: Duration = Duration::from_secs(60);
 const MOST_OPEN: usize = 256;
 const MOST_OPEN_EACH: usize = 64;
 
-/// What `/api/hello` says about this computer, read once at start.
+/// Facts about this computer, read once at start.
 pub struct Facts {
     pub host: String,
-    pub os_id: String,
     pub os_name: String,
     pub os_version: String,
     pub look: &'static str,
@@ -86,7 +85,6 @@ impl Facts {
             os_version: field("VERSION_ID")
                 .or_else(|| field("VERSION"))
                 .unwrap_or_default(),
-            os_id,
             look,
             roots,
             firewall: installed_firewall(dev),
@@ -656,7 +654,7 @@ fn serve_one(app: &Arc<App>, conn: &mut Transport) -> io::Result<()> {
             }
             Err(error) => return Err(error),
         };
-        if !api::handle(app, &request, conn, count + 1 < MAX_KEEPALIVE_REQUESTS)? {
+        if !router::handle(app, &request, conn, count + 1 < MAX_KEEPALIVE_REQUESTS)? {
             return Ok(());
         }
     }

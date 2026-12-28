@@ -1,9 +1,8 @@
-//! One HTTP request and one answer: just enough of HTTP/1.1 for one page and
-//! its API. One request per connection, no pipelining, no chunked bodies.
+//! One HTTP request and one answer: just enough of HTTP/1.1 for server-rendered
+//! HTML, HTMX, SSE and WebSocket. One request per connection, no pipelining,
+//! no chunked bodies.
 
 use super::Transport;
-use crate::wire::Failure;
-use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
@@ -307,11 +306,6 @@ impl Reply {
         }
     }
 
-    pub fn json<T: Serialize>(status: u16, value: &T) -> Self {
-        let body = serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec());
-        Reply::new(status, "application/json; charset=utf-8", body)
-    }
-
     pub fn text(status: u16, text: &str) -> Self {
         Reply::new(
             status,
@@ -322,11 +316,6 @@ impl Reply {
 
     pub fn html(status: u16, html: String) -> Self {
         Reply::new(status, "text/html; charset=utf-8", html.into_bytes())
-    }
-
-    /// The one shape every failure takes: `{"error":{…}}` as in docs/how-it-works.md 2.1.
-    pub fn failure(status: u16, failure: &Failure) -> Self {
-        Reply::json(status, &serde_json::json!({ "error": failure }))
     }
 
     pub fn redirect(status: u16, location: String) -> Self {
@@ -364,8 +353,8 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// The headers every answer carries. `no_store` is for `/api`, where nothing
-/// may be kept.
+/// The headers every answer carries. `no_store` is for dynamic HTML, SSE and
+/// auth responses, where nothing may be cached.
 pub fn common_headers(no_store: bool) -> String {
     common_headers_conn(no_store, false)
 }

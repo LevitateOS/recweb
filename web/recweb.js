@@ -131,7 +131,7 @@ function showOffline() {
   offlineTimer = window.setInterval(async () => {
     if (longEl && Date.now() - offlineSince > 5 * 60 * 1000) longEl.hidden = false;
     try {
-      const res = await fetch("/api/hello", {
+      const res = await fetch("/ui/ping", {
         credentials: "same-origin",
         cache: "no-store",
         headers: { "X-Recweb-Auto": "1" },
@@ -225,9 +225,12 @@ document.addEventListener("htmx:beforeRequest", (event) => {
 document.addEventListener("htmx:confirm", (event) => {
   if (!termMod || !termMod.isBusy()) return;
   const target = event.detail.elt;
-  const nav = target && target.closest("a[hx-get], button[hx-post='/sign-out']");
+  const nav = target && target.closest("a[href], button[hx-post='/sign-out']");
   if (!nav) return;
-  if (event.detail.path && event.detail.path.startsWith("/terminal")) return;
+  const href = nav.getAttribute("href") || "";
+  if (href.startsWith("#") || nav.getAttribute("target") === "_blank") return;
+  const path = event.detail.path || href;
+  if (path.startsWith("/terminal")) return;
   event.preventDefault();
   termMod.confirmLeave(() => event.detail.issueRequest(true));
 });

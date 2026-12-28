@@ -188,7 +188,7 @@ pub fn apply_ask(session: &Session, req: &http::Request) -> Result<Html, Failure
         format!("Install {version}")
     };
     let go = html::form_button("/updater/apply", &go_label, true, false, &[], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/updater\" hx-get=\"/updater\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/updater\">Cancel</a>");
     Ok(html::before_page(
         &title,
         &[
@@ -206,7 +206,7 @@ pub fn apply_ask(session: &Session, req: &http::Request) -> Result<Html, Failure
 
 pub fn restart_ask(session: &Session) -> Html {
     let go = html::form_button("/system/restart", "Restart now", true, false, &[], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/updater\" hx-get=\"/updater\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/updater\">Cancel</a>");
     release::ask_restart_page(
         session,
         &release::RestartAskOpts {

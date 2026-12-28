@@ -712,7 +712,7 @@ pub fn hidden_input(name: &str, value: &str) -> Html {
     ))
 }
 
-/// A small button that submits a form or fires `hx-post` cleanly.
+/// A small button that submits a form with `hx-post`.
 pub fn submit_btn(label: &str, main: bool, disabled: bool) -> Html {
     let cls = if main { "b p" } else { "b" };
     let dis = if disabled { " disabled" } else { "" };
@@ -730,8 +730,23 @@ pub fn form_button(
     fields: &[(&str, &str)],
     target: &str,
 ) -> Html {
+    form_button_inc(action, label, main, disabled, fields, target, None)
+}
+
+pub fn form_button_inc(
+    action: &str,
+    label: &str,
+    main: bool,
+    disabled: bool,
+    fields: &[(&str, &str)],
+    target: &str,
+    include: Option<&str>,
+) -> Html {
+    let inc = include
+        .map(|sel| format!(" hx-include=\"{}\"", esc(sel)))
+        .unwrap_or_default();
     let mut out = format!(
-        "<form class=\"inline-form\" hx-post=\"{}\" hx-target=\"{}\">",
+        "<form class=\"inline-form\" hx-post=\"{}\" hx-target=\"{}\"{inc}>",
         esc(action),
         esc(target)
     );

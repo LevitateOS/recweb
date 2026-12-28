@@ -390,7 +390,7 @@ pub fn overview_restart_ask(session: &Session) -> Html {
         release::read_recab_status(session.ask("recab.status", json!({})).ok().as_ref()).ok()
     };
     let go = html::form_button("/system/restart", "Restart now", true, false, &[], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/overview\" hx-get=\"/overview\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/overview\">Cancel</a>");
     release::ask_restart_page(
         session,
         &release::RestartAskOpts {
@@ -413,10 +413,9 @@ fn render_needs_panel(title: Option<&str>, rows: &[(String, String, String, Stri
     }
     for (t, d, btn, href) in rows {
         out.push_str(&format!(
-            "<div class=\"r need\"><div><strong>{}</strong><small>{}</small></div><span class=\"end\"><a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">{}</a></span></div>",
+            "<div class=\"r need\"><div><strong>{}</strong><small>{}</small></div><span class=\"end\"><a class=\"b\" href=\"{}\">{}</a></span></div>",
             esc(t),
             esc(d),
-            esc(href),
             esc(href),
             esc(btn)
         ));
@@ -518,7 +517,7 @@ fn render_services(answer: &Value, q: &str, state: &str) -> Html {
     let mut out = format!(
         "<div class=\"stack\">\
            {}\
-           <form class=\"row\" hx-get=\"/services/rows\" hx-target=\"#services-rows\" hx-swap=\"outerHTML\" hx-trigger=\"input changed delay:200ms, change, submit\">\
+           <form id=\"services-filter\" class=\"row\" hx-get=\"/services/rows\" hx-target=\"#services-rows\" hx-swap=\"outerHTML\" hx-trigger=\"input changed delay:200ms, change, submit\">\
              <input class=\"f\" type=\"search\" name=\"q\" value=\"{}\" aria-label=\"Filter services\" placeholder=\"Filter by name or by what it does\" style=\"flex:1 1 300px\">\
              <select class=\"f grow\" name=\"state\" aria-label=\"State\">{state_opts}</select>\
            </form>",
@@ -536,7 +535,7 @@ fn render_services(answer: &Value, q: &str, state: &str) -> Html {
         let body = format!(
             "<div class=\"row\">\
                <div style=\"flex:1 1 320px\"><h2>{} failed</h2><p>{}</p><p class=\"dim\">State {}/{}.</p></div>\
-               <a class=\"b\" href=\"{}\" hx-get=\"{}\" hx-target=\"#slot\" hx-push-url=\"true\">Open its log</a>\
+               <a class=\"b\" href=\"{}\">Open its log</a>\
                {}\
                {}\
              </div>",
@@ -545,8 +544,7 @@ fn render_services(answer: &Value, q: &str, state: &str) -> Html {
             esc(active),
             esc(sub),
             esc(&log_url),
-            esc(&log_url),
-            html::form_button("/services/do", "Start", false, false, &[("action", "start"), ("unit", unit)], "#slot").0,
+            html::form_button_inc("/services/do", "Start", false, false, &[("action", "start"), ("unit", unit)], "#slot", Some("#services-filter")).0,
             html::copy_for_agent(&copy).0
         );
         out.push_str(&html::panel(None, "wrong", &Html(body)).0);
@@ -614,7 +612,7 @@ fn render_services_rows(answer: &Value, q: &str, state: &str) -> Html {
                     let ask = format!("/services/ask?action={action}&unit={}", url_encode(unit));
                     format!("<button class=\"b\" type=\"button\" hx-get=\"{}\" hx-target=\"#slot\">{label}</button>", esc(&ask))
                 } else {
-                    html::form_button("/services/do", label, false, false, &[("action", action), ("unit", unit)], "#slot").0
+                    html::form_button_inc("/services/do", label, false, false, &[("action", action), ("unit", unit)], "#slot", Some("#services-filter")).0
                 }
             };
             let mut acts = String::new();
@@ -672,7 +670,7 @@ pub fn service_ask(req: &http::Request) -> Html {
     };
     happens.push(carries_note.to_string());
     let go = html::form_button("/services/do", &format!("{verb} it"), true, false, &[("action", action), ("unit", unit)], "#slot");
-    let cancel = Html::raw("<a class=\"b\" href=\"/services\" hx-get=\"/services\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/services\">Cancel</a>");
     html::before_page(
         &format!("{verb} {unit}?"),
         &happens,
@@ -797,6 +795,9 @@ pub fn logs_older(session: &Session, req: &http::Request) -> Result<Html, Failur
         )
     };
     out.push_str(&btn);
+    if lines.is_empty() {
+        out.push_str("<span id=\"status-said\" class=\"said\" role=\"status\" aria-live=\"polite\" hx-swap-oob=\"outerHTML\">No older lines match.</span>");
+    }
     Ok(Html(out))
 }
 
@@ -1073,7 +1074,7 @@ pub fn disks(session: &Session) -> Result<(Html, String, String), Failure> {
         }
         out.push_str("</section>");
     }
-    out.push_str("<p class=\"dim\">What Recipe keeps on this server is under Recipe, <a class=\"l\" href=\"/storage\" hx-get=\"/storage\" hx-target=\"#slot\" hx-push-url=\"true\">Storage</a>.</p></div>");
+    out.push_str("<p class=\"dim\">What Recipe keeps on this server is under Recipe, <a class=\"l\" href=\"/storage\">Storage</a>.</p></div>");
     Ok((Html(out), "Disks".to_string(), format!("Read at {}", html::clock_hm(crate::session::unix_secs()))))
 }
 
@@ -1458,7 +1459,7 @@ pub fn firewall_preview(session: &Session, req: &http::Request, secure: bool) ->
         ],
         "#slot",
     );
-    let cancel = Html::raw("<a class=\"b\" href=\"/firewall\" hx-get=\"/firewall\" hx-target=\"#slot\">Cancel</a>");
+    let cancel = Html::raw("<a class=\"b\" href=\"/firewall\">Cancel</a>");
     let page = html::before_page(
         &format!("{} {port}?", if close { "Close" } else { "Open" }),
         &happens,

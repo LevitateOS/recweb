@@ -59,7 +59,7 @@ answer, failed       {"id":7,"error":{"kind":"refused","text":"…","command":"r
 pushed               {"watch":12,"lines":[…]}
 ```
 
-Besides the operations of 2.2 the helper takes these. The server sends them; no request to `/api/op/` can name them.
+Besides the operations of 2.2 the helper takes these internal protocol messages from the web server.
 
 | Ask | Answer, then what is pushed |
 | --- | --- |
@@ -183,38 +183,39 @@ Not under `/run`, which a restart empties, and not under `/var/lib/recweb`, whic
 
 No `end.json` and no lock means the run was cut off, for example by a power failure. The pages say that, and do not guess how it ended. The newest 50 are kept.
 
-A run that finished although Stop was pressed shows its real result, and a stopped run is not a failed run. What the events mean is in the run view (`web/kit/run.js` in recmcp) and in `web/kit/release.js`.
+A run that finished although Stop was pressed shows its real result, and a stopped run is not a failed run. What the events mean is interpreted on the server in `src/ui/runs.rs` and `src/ui/release.rs`.
 
 ### 2.4 Between browser and server
 
-Everything needs the session cookie except the assets, `/api/hello` and `/api/sign-in`.
+Everything needs the session cookie except the static assets and `/sign-in`. Every page and fragment route speaks HTML directly to HTMX; there are no separate JSON API endpoints.
 
-| Request | |
+| Route | What |
 | --- | --- |
-| `GET /api/hello` | host name, system name and version, which of the three looks, `roots` 1 or 2, whether recfirewall is there, whether signed in, as whom, administrator access on or off |
-| `POST /api/sign-in` `{user,password}`, `/api/sign-out` | |
-| `POST /api/admin` `{password}`, `/api/admin/off` | |
-| `GET /api/op/NAME?args=<JSON>` | the operations that change nothing |
-| `POST /api/op/NAME` `{…}` | the others. A run answers `{"run":ID}` |
-| `GET /api/runs` | every run the person may see, newest first |
-| `GET /api/runs/ID/follow?from=N` | server-sent events: `line`, then `end` |
-| `POST /api/runs/ID/stop` | a run of root's needs administrator access, like starting one |
-| `GET /api/terminal` | WebSocket: binary both ways is the terminal itself; as text, `{"cols","rows"}` to the server and `{"busy":…}`, `{"end":…}` to the page |
+| `GET /sign-in`, `POST /sign-in`, `POST /sign-out` | session sign-in page, form submit, and sign-out |
+| `GET /ui/ping` | `200` when signed in, `401` otherwise (used by the offline reconnect check) |
+| `GET /ui/poll` | periodic chrome refresh (`X-Recweb-Auto: 1`: running button, access button, update badge) |
+| `GET /ui/admin-ask`, `GET /ui/admin-off`, `POST /admin`, `POST /admin/off` | administrator-access modal and replay of the gated action |
+| `GET /`, `/installed`, `/browse`, `/browse/list`, `/program/<name>`, `/sources`, `/storage` | Recipe pages and live search/filter fragments |
+| `POST /recipe/*`, `POST /sources/*`, `GET /recipe/*-ask`, `GET /sources/remove-ask` | Recipe actions and confirmation pages |
+| `GET /roots`, `GET /roots/*`, `POST /roots/*` | A and B (`recab`) status, copy plan, clash picks, settings reset/restore |
+| `GET /updater`, `POST /updater/check`, `GET /updater/*-ask`, `POST /updater/apply` | single-root release updates (`recupdate`) |
+| `GET /overview`, `/services`, `/services/rows`, `/logs`, `/logs/*`, `/disks`, `/network`, `/firewall`, `/firewall/*`, `/terminal` | server management pages and live fragments |
+| `POST /services/do`, `POST /firewall/preview`, `POST /firewall/change`, `POST /system/restart` | server actions |
+| `GET /run/<ids>`, `GET /runs/<id>/block`, `GET /runs/<id>/events`, `POST /runs/<ids>/stop` | persistent run views, SSE HTML streaming, fallback polling, and Stop |
+| `GET /terminal/ws` | WebSocket: binary both ways is the terminal itself; as text, `{"cols","rows"}` to the server and `{"busy":…}`, `{"end":…}` to the page |
 
-`/api/hello` answers `{"host":"basalt","os":{"id":"emberos","name":"EmberOS","version":"1.0"},
-"look":"emberos","roots":2,"firewall":true,"signed_in":true,"user":"mira","admin":false}`. `look` is one of `emberos`, `levitateos`, `acornos`.
+Error responses use 400 (`bad-request`), 401 (not signed in, or a wrong password at sign-in), 403 (`bad-password`, `not-allowed`, `needs-admin`), 404 (unknown route), 405 (wrong method; `Allow` names the right one), 409 (`refused`), 410 (`gone`), or 500, rendered as HTML panels (or the administrator-access modal for `needs-admin`).
 
-An answer is the value itself, or `{"error":{…}}` as in 2.1 with 400, 401 (not signed in, or a wrong password at sign-in), 403 (`bad-password`, `not-allowed`, `needs-admin`), 404 (nothing at that address), 405 (another method than the table's; `Allow` names the right one), 409 (`refused`), 410 (`gone`) or 500.
-
-Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`, named `recweb_session_PORT` after the port in `Host` (`recweb_session` without one), so that two servers reached on one host name keep their own; each request is answered only with the method of the table above; every `POST` and the WebSocket must carry an `Origin` equal to the host asked for; a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they arrive within 15 seconds (30 with the body); at most 256 connections are open, and 64 from one address (for IPv6, from one /64). A request without a `Host` is refused. A request the page makes by itself (reading again after a run, on coming back to the tab) carries `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback without TLS the cookie has no `Secure`, and only the hosts `localhost`, `127.0.0.1` and `[::1]` are answered, on any port, so that an SSH tunnel works and another name pointed at the machine does not. On the way out: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`, and `no-store` on `/api`. Inline styles are allowed because xterm.js writes its own; scripts never are.
+Required on the way in: the cookie is `HttpOnly; Secure; SameSite=Strict`, named `recweb_session_PORT` after the port in `Host` (`recweb_session` without one), so that two servers reached on one host name keep their own; each request is answered only with the method of the table above; every `POST` and the WebSocket must carry an `Origin` equal to the host asked for; a request line has at most 8 KiB, the headers 16 KiB, the body 128 KiB, and they arrive within 15 seconds (30 with the body); at most 256 connections are open, and 64 from one address (for IPv6, from one /64). A request without a `Host` is refused. A request the page makes by itself (background polling, live run updates) carries `X-Recweb-Auto: 1` and does not count as use of administrator access. On loopback without TLS the cookie has no `Secure`, and only the hosts `localhost`, `127.0.0.1` and `[::1]` are answered, on any port, so that an SSH tunnel works and another name pointed at the machine does not. On the way out: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`, and `Cache-Control: no-store` on dynamic HTML and SSE responses. Inline styles are allowed because xterm.js writes its own; scripts never are.
 
 ### 2.5 In the page (HTMX-native server-rendered HTML)
 
 recweb renders all HTML pages and fragments on the Rust server (`src/html.rs` and `src/ui/`). Every dynamic string passes through HTML escaping (`html::esc`), external links allow only `http://` and `https://`, and the browser receives strict CSP (`script-src 'self'`, no inline scripts, no `eval`). HTMX (`web/vendor/htmx.min.js`) and its SSE extension (`web/vendor/sse.min.js`) are vendored locally — nothing is fetched from CDNs.
 
 ```
+src/server/router.rs      loopback/origin/cookie guard, static assets, /ui/ping, /terminal/ws
 src/html.rs               Html wrapper, esc(), formatters, panel/facts/bar/before components
-src/ui/layout.rs          full HTML shell, top bar, desktop/mobile rails, sign-in, admin modals
+src/ui/layout.rs          full HTML shell (hx-boost="true"), top bar, rails, sign-in, admin modals
 src/ui/recipe.rs          /browse, /installed, /program/<name>, /sources, /storage
 src/ui/roots.rs           /roots (A/B status, bands, copy plan, clash picks, settings)
 src/ui/updater.rs         /updater (one-root release checks, interrupted updates, apply)
@@ -222,11 +223,12 @@ src/ui/server_pages.rs    /overview, /services, /logs, /disks, /network, /firewa
 src/ui/runs.rs            /run/<ids> and /runs/<id>/events (SSE HTML streaming)
 web/server.css            server-specific layout rules (reuses /style.css from recmcp)
 web/recweb.js             minimal helper: look toggle, clipboard copy, logs download, modal Escape/focus, lazy terminal mount, offline retry
-web/terminal.js           xterm.mjs + addon-fit.mjs WebSocket bridge to /api/terminal
+web/terminal.js           xterm.mjs + addon-fit.mjs WebSocket bridge to /terminal/ws
 web/vendor/               htmx.min.js, sse.min.js, xterm.mjs, addon-fit.mjs, licences
 web/fonts/                Noto Sans and Noto Sans Mono, with their licence
 ```
 
+- The shell `#rw-root` uses `hx-boost="true" hx-target="#slot" hx-swap="innerHTML"`, so ordinary `<a href="...">` links navigate via HTMX and push history while still working as full links. Actions that must not inherit `#slot` (`Sign out`, `Stop` buttons, and fallback run polling) set explicit `hx-target` / `hx-swap` attributes.
 - HTMX requests (`HX-Request: true`) swap into `#slot` with `HX-Push-Url` and update chrome (rails, badge, running button, access button, limited notice, `<title>`, status line) via `hx-swap-oob="outerHTML"`.
 - Full browser `GET` loads return the complete `<!doctype html>` document.
 - When a user action hits `needs-admin`, the server returns the admin password modal (`403`, `HX-Retarget: #veil`, `HX-Reswap: innerHTML`) with the pending request encoded in hidden fields; `POST /admin` unlocks `sudo -k -S` and replays the action server-side.
