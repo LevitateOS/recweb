@@ -1,10 +1,11 @@
 //! Single-root Updater page (`/updater`).
 
-use crate::html::{self, esc, Html};
+use crate::html::{self, Html};
 use crate::server::{http, App, Session};
 use crate::ui::release::{self, CardOpts};
 use crate::ui::words;
 use crate::wire::Failure;
+use recmcp::release::Computer;
 use serde_json::{json, Value};
 
 pub fn page(app: &App, session: &Session) -> Result<(Html, String, String), Failure> {
@@ -16,63 +17,18 @@ pub fn page(app: &App, session: &Session) -> Result<(Html, String, String), Fail
     }
     let known = session.ask("release.known", json!({}))?;
     let (state, installed) = release::release_state(Some(&known));
-    let about = session.ask("system.about", json!({})).ok();
-    let booted_at = about
-        .as_ref()
-        .and_then(|a| a.get("uptime_secs"))
-        .and_then(Value::as_u64)
-        .filter(|&u| u > 0)
-        .map(|u| crate::session::unix_secs().saturating_sub(u))
-        .unwrap_or(0);
     let listed = session.ask("runs.list", json!({})).ok();
-    let applied: Vec<&Value> = listed
+    let installed_before = listed
         .as_ref()
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|r| r.get("op").and_then(Value::as_str) == Some("release.apply"))
-        .collect();
-    let installed_before = applied
-        .iter()
-        .any(|r| r.pointer("/end/code").and_then(Value::as_i64) == Some(0));
-    let mut restart_for = String::new();
-    if let Some(newest) = applied.first() {
-        let code = newest.pointer("/end/code").and_then(Value::as_i64);
-        let ended = newest.pointer("/end/ended").and_then(Value::as_u64).unwrap_or(0);
-        if code == Some(0) && (booted_at == 0 || ended >= booted_at) {
-            if let Some(id) = newest.get("id").and_then(Value::as_str) {
-                let events = release::what_run_said(session, id);
-                if let Some(done) = events.iter().rev().find(|e| e.get("event").and_then(Value::as_str) == Some("done")) {
-                    if done.get("restart_needed").and_then(Value::as_bool) != Some(false)
-                        && done.get("up_to_date").and_then(Value::as_bool) != Some(true)
-                    {
-                        if let Some(v) = done.get("version").and_then(Value::as_str) {
-                            restart_for = v.to_string();
-                        }
-                    }
-                }
-            }
-        }
-    }
+        .any(|r| {
+            r.get("op").and_then(Value::as_str) == Some("release.apply")
+                && r.pointer("/end/code").and_then(Value::as_i64) == Some(0)
+        });
 
     let mut out = format!("<div class=\"stack\">{}", html::head_text("Updater", "", &[]).0);
-    if let Some(intr) = &state.interrupted {
-        let body = format!(
-            "<p>Release {} was being installed when it stopped. Until it is finished, some files of this system are new and some are old.</p>\
-             <div class=\"row\"><button class=\"b p\" type=\"button\" hx-get=\"/updater/apply-ask?version={}&amp;finishing=1\" hx-target=\"#slot\">Finish the update</button></div>",
-            esc(&intr.version),
-            html::url_encode(&intr.version)
-        );
-        out.push_str(&html::panel(Some("An earlier update did not finish"), "wrong", &Html(body)).0);
-    }
-    if !restart_for.is_empty() {
-        let body = format!(
-            "<p>Release {} is installed. Programs that are running keep their old files until they are restarted.</p>\
-             <div class=\"row\"><button class=\"b p\" type=\"button\" hx-get=\"/updater/restart-ask\" hx-target=\"#slot\">Restart now</button></div>",
-            esc(&restart_for)
-        );
-        out.push_str(&html::panel(Some(&format!("Restart to use release {restart_for}")), "open", &Html(body)).0);
-    }
     let running = if let Some(inst) = &installed {
         release::installed_words(&inst.os, &inst.version)
     } else if !state.installed_version.is_empty() {
@@ -100,6 +56,7 @@ pub fn page(app: &App, session: &Session) -> Result<(Html, String, String), Fail
                 off: false,
                 installed_here: "",
                 cached: None,
+                restart_url: Some("/updater/restart-ask"),
                 target_id: "slot",
                 card_id: "updater-release-card",
             },
@@ -123,17 +80,15 @@ pub fn check(session: &Session) -> Html {
     let state = match session.ask("release.check", json!({})) {
         Ok(answer) => release::parse_check(&answer),
         Err(err) => release::ReleaseState {
-            kind: "failed",
-            error: format!(
+            automatic: cached.automatic,
+            ..release::ReleaseState::failed(format!(
                 "`recupdate check --json` failed: {}",
                 if err.text.is_empty() {
                     "it stopped without saying why.".to_string()
                 } else {
                     html::refusal_text(&err)
                 }
-            ),
-            automatic: cached.automatic,
-            ..Default::default()
+            ))
         },
     };
     release::release_card(
@@ -146,7 +101,8 @@ pub fn check(session: &Session) -> Html {
             reinstall_url: None,
             off: false,
             installed_here: "",
-            cached: if cached.kind == "not-checked" { None } else { Some(&cached) },
+            cached: Some(&cached),
+            restart_url: Some("/updater/restart-ask"),
             target_id: "slot",
             card_id: "updater-release-card",
         },
@@ -159,7 +115,7 @@ pub fn apply_ask(session: &Session, req: &http::Request) -> Result<Html, Failure
     let known = session.ask("release.known", json!({})).ok();
     let (state, _) = release::release_state(known.as_ref());
     let download = if state.version == version { state.download_bytes } else { 0 };
-    let partly = !finishing && state.version == version && !state.unfinished.is_empty();
+    let partly = !finishing && state.computer == Computer::PartlyInstalled;
     let first = if finishing {
         format!("The install of release {version} stopped part of the way. It carries on from where it stopped.")
     } else if partly {

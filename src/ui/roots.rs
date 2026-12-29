@@ -370,7 +370,7 @@ fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
 
     // Updates section
     let (rstate, installed) = release::release_state(data.known.as_ref());
-    let inst_here = if rstate.kind == "available"
+    let inst_here = if rstate.newer()
         && its.iter().any(|c| c.get("kind").and_then(Value::as_str) == Some("release") && c.get("to").and_then(Value::as_str) == Some(rstate.version.as_str()))
     {
         format!("Release {} is already in {other}.", rstate.version)
@@ -390,6 +390,7 @@ fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
                 off: data.going.is_some(),
                 installed_here: &inst_here,
                 cached: None,
+                restart_url: None,
                 target_id: "slot",
                 card_id: "roots-release-card",
             },
@@ -731,13 +732,11 @@ pub fn check(session: &Session) -> Html {
     let state = match session.ask("release.check", json!({})) {
         Ok(answer) => release::parse_check(&answer),
         Err(err) => release::ReleaseState {
-            kind: "failed",
-            error: format!("`recupdate check --json` failed: {}", html::refusal_text(&err)),
             automatic: cached.automatic,
-            ..Default::default()
+            ..release::ReleaseState::failed(format!("`recupdate check --json` failed: {}", html::refusal_text(&err)))
         },
     };
-    let inst_here = if state.kind == "available"
+    let inst_here = if state.newer()
         && status
             .as_ref()
             .is_some_and(|s| release::changes_of(s, other).iter().any(|c| c.get("kind").and_then(Value::as_str) == Some("release") && c.get("to").and_then(Value::as_str) == Some(state.version.as_str())))
@@ -756,7 +755,8 @@ pub fn check(session: &Session) -> Html {
             reinstall_url: Some("/roots/release-ask"),
             off: false,
             installed_here: &inst_here,
-            cached: if cached.kind == "not-checked" { None } else { Some(&cached) },
+            cached: Some(&cached),
+            restart_url: None,
             target_id: "slot",
             card_id: "roots-release-card",
         },

@@ -145,16 +145,17 @@ pub fn overview(session: &Session) -> Result<(Html, String, String), Failure> {
     let mut needs: Vec<(String, String, String, String)> = Vec::new();
     let (rstate, installed) = release::release_state(release_known.as_ref());
     let rtarget = if roots_count == 2 { "/roots" } else { "/updater" };
-    if let Some(intr) = &rstate.interrupted {
-        needs.push((
-            "An earlier update did not finish".to_string(),
-            format!("Release {} was being installed when it stopped. Until it is finished, some files of this system are new and some are old.", intr.version),
-            "See the release".to_string(),
-            rtarget.to_string(),
-        ));
+    if let Some((title, text)) = &rstate.computer_said {
+        needs.push((title.to_string(), text.clone(), "See the release".to_string(), rtarget.to_string()));
     }
     if rstate.kind == "failed" {
         needs.push(("The check for updates did not work".to_string(), rstate.error.clone(), "See the release".to_string(), rtarget.to_string()));
+    }
+    // "Up to date" is nothing to look at; every other word of the channel is said.
+    if matches!(rstate.kind, "refused" | "not-reached" | "not-checked" | "unknown") {
+        if let Some((title, text)) = &rstate.channel_said {
+            needs.push((title.to_string(), text.clone(), "See the release".to_string(), rtarget.to_string()));
+        }
     }
     if rstate.kind == "available" && !rstate.version.is_empty() {
         let running = installed.as_ref().map(|i| i.version.as_str()).unwrap_or(&rstate.installed_version);
@@ -168,18 +169,9 @@ pub fn overview(session: &Session) -> Result<(Html, String, String), Failure> {
         } else {
             "It is installed into this system's one root.".to_string()
         };
-        if !rstate.unfinished.is_empty() {
-            needs.push((
-                format!("Release {} is partly installed", rstate.version),
-                format!("The system itself is updated. {}", release::unfinished_words(&rstate.unfinished)),
-                "See the release".to_string(),
-                rtarget.to_string(),
-            ));
-        } else {
-            needs.push((format!("Release {} is available", rstate.version), text, "See the release".to_string(), rtarget.to_string()));
-        }
+        needs.push((format!("Release {} is available", rstate.version), text, "See the release".to_string(), rtarget.to_string()));
     }
-    if !rstate.stale.is_empty() && matches!(rstate.kind, "available" | "up-to-date") {
+    if !rstate.stale.is_empty() && matches!(rstate.kind, "available" | "up-to-date" | "not-reached") {
         needs.push(("The update channel may be out of date".to_string(), rstate.stale.clone(), "See the release".to_string(), rtarget.to_string()));
     }
     if let Some(s) = &recab {

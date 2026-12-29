@@ -4,6 +4,8 @@ use crate::html::{self, esc, Html};
 use crate::server::Session;
 use crate::ui::{states, words};
 use crate::wire::{Failure, OutputLine};
+use recmcp::release::{Computer, channel_for_person, computer_for_person};
+use recmcp::release::Channel;
 use serde_json::{json, Value};
 
 pub const CHANNEL_HELP: &str = "https://levitateos.org/security/channel";
@@ -413,19 +415,21 @@ pub struct InstalledRelease {
     pub serial: u64,
 }
 
-#[derive(Clone, Debug)]
-pub struct InterruptedUpdate {
-    pub version: String,
-}
-
+/// Where this computer and the channel stand is recupdate's two words, which
+/// recmcp reads and gives their sentences (`recmcp::release`).
 #[derive(Clone, Debug)]
 pub struct ReleaseState {
-    pub kind: &'static str, // "not-checked", "up-to-date", "available", "failed"
+    // From `channel_state`: "not-checked", "up-to-date", "available", "not-reached",
+    // "refused", "unknown"; "failed": there is no report to read.
+    pub kind: &'static str,
+    pub computer: Computer,
+    pub computer_said: Option<(&'static str, String)>,
+    pub channel_said: Option<(&'static str, String)>,
+    pub words: String,
     pub os: String,
     pub installed_version: String,
     pub installed_serial: u64,
     pub version: String,
-    pub serial: u64,
     pub date: String,
     pub notes: String,
     pub download_bytes: u64,
@@ -433,21 +437,44 @@ pub struct ReleaseState {
     pub checked_at: String,
     pub from_file: bool,
     pub automatic: bool,
-    pub interrupted: Option<InterruptedUpdate>,
+    /// The release an unfinished update is of.
+    pub interrupted: String,
     pub error: String,
     pub stale: String,
-    pub unusable: bool,
+}
+
+impl ReleaseState {
+    /// A newer release is known.
+    pub fn newer(&self) -> bool {
+        matches!(self.kind, "available" | "not-reached") && !self.version.is_empty() && self.unfinished.is_empty()
+    }
+
+    /// Something of the installed release, or of an update, has to be finished.
+    pub fn to_finish(&self) -> bool {
+        self.computer.cut_off() || self.computer == Computer::PartlyInstalled
+    }
+
+    pub fn failed(error: String) -> Self {
+        ReleaseState {
+            kind: "failed",
+            error,
+            ..Default::default()
+        }
+    }
 }
 
 impl Default for ReleaseState {
     fn default() -> Self {
         ReleaseState {
             kind: "not-checked",
+            computer: Computer::Unknown,
+            computer_said: None,
+            channel_said: None,
+            words: String::new(),
             os: String::new(),
             installed_version: String::new(),
             installed_serial: 0,
             version: String::new(),
-            serial: 0,
             date: String::new(),
             notes: String::new(),
             download_bytes: 0,
@@ -455,78 +482,59 @@ impl Default for ReleaseState {
             checked_at: String::new(),
             from_file: false,
             automatic: true,
-            interrupted: None,
+            interrupted: String::new(),
             error: String::new(),
             stale: String::new(),
-            unusable: false,
         }
     }
 }
 
 pub fn parse_check(answer: &Value) -> ReleaseState {
-    let mut state = ReleaseState::default();
     let Some(obj) = answer.as_object() else {
-        state.kind = "failed";
-        state.unusable = true;
-        state.error = "recupdate did not answer in a form recweb understands.".to_string();
-        return state;
+        return ReleaseState::failed("recupdate did not answer in a form recweb understands.".to_string());
     };
     let schema = obj.get("schema").and_then(Value::as_u64).unwrap_or(1);
     if schema > 1 {
-        state.kind = "failed";
-        state.unusable = true;
-        state.error = format!("recupdate answers in a newer form than recweb understands (schema {schema}).");
-        return state;
+        return ReleaseState::failed(format!("recupdate answers in a newer form than recweb understands (schema {schema})."));
     }
-    state.os = obj.get("os").and_then(Value::as_str).unwrap_or("").to_string();
-    if let Some(inst) = obj.get("installed").and_then(Value::as_object) {
-        state.installed_version = inst.get("version").and_then(Value::as_str).unwrap_or("").to_string();
-        state.installed_serial = inst.get("serial").and_then(Value::as_u64).unwrap_or(0);
-    }
-    state.checked_at = obj.get("checked_at").and_then(Value::as_str).unwrap_or("").to_string();
-    state.automatic = obj.get("automatic").and_then(Value::as_bool) != Some(false);
-    if let Some(intr) = obj.get("interrupted").and_then(Value::as_object) {
-        state.interrupted = Some(InterruptedUpdate {
-            version: intr.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
-        });
-    }
-    let channel = obj.get("channel").and_then(Value::as_object);
-    if let Some(err) = channel.and_then(|c| c.get("error")).and_then(Value::as_str) {
-        state.kind = "failed";
-        state.error = format!(
-            "The update channel could not be verified: {err}. Updates are not shown until this is solved; see {CHANNEL_HELP}"
-        );
-        return state;
-    }
-    state.stale = channel
-        .and_then(|c| c.get("stale"))
-        .and_then(|s| s.get("message"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    if let Some(avail) = obj.get("available").and_then(Value::as_object) {
-        state.kind = "available";
-        state.version = avail.get("version").and_then(Value::as_str).unwrap_or("").to_string();
-        state.serial = avail.get("serial").and_then(Value::as_u64).unwrap_or(0);
-        state.date = avail.get("date").and_then(Value::as_str).unwrap_or("").to_string();
-        state.notes = avail.get("notes").and_then(Value::as_str).unwrap_or("").to_string();
-        state.download_bytes = avail.get("download_bytes").and_then(Value::as_u64).unwrap_or(0);
-        state.unfinished = avail
-            .get("unfinished")
+    let text = |pointer: &str| answer.pointer(pointer).and_then(Value::as_str).unwrap_or("").to_string();
+    let number = |pointer: &str| answer.pointer(pointer).and_then(Value::as_u64).unwrap_or(0);
+    let channel = Channel::of(answer);
+    ReleaseState {
+        kind: match channel {
+            Channel::Refused => "refused",
+            Channel::NotReached => "not-reached",
+            Channel::NotChecked => "not-checked",
+            Channel::Newer => "available",
+            Channel::NothingNewer => "up-to-date",
+            Channel::Unknown => "unknown",
+        },
+        computer: Computer::of(answer),
+        computer_said: computer_for_person(answer),
+        channel_said: channel_for_person(answer),
+        words: format!("computer_state: {}\nchannel_state: {}", text("/computer_state"), text("/channel_state")),
+        os: text("/os"),
+        installed_version: text("/installed/version"),
+        installed_serial: number("/installed/serial"),
+        version: text("/available/version"),
+        date: text("/available/date"),
+        notes: text("/available/notes"),
+        download_bytes: number("/available/download_bytes"),
+        unfinished: answer
+            .pointer("/available/unfinished")
             .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .map(|v| match v {
-                        Value::String(s) => s.clone(),
-                        other => other.to_string(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-    } else {
-        state.kind = "up-to-date";
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        checked_at: text("/checked_at"),
+        from_file: false,
+        automatic: obj.get("automatic").and_then(Value::as_bool) != Some(false),
+        interrupted: text("/interrupted/version"),
+        error: text("/channel/error"),
+        stale: text("/channel/stale/message"),
     }
-    state
 }
 
 pub fn release_state(known: Option<&Value>) -> (ReleaseState, Option<InstalledRelease>) {
@@ -543,33 +551,15 @@ pub fn release_state(known: Option<&Value>) -> (ReleaseState, Option<InstalledRe
                 serial: m.get("serial").and_then(Value::as_u64).unwrap_or(0),
             })
         });
-    let mut state = ReleaseState::default();
-    if let Some(check) = known.and_then(|k| k.get("check")).filter(|v| v.is_object()) {
-        let mut parsed = parse_check(check);
-        if !parsed.unusable {
-            parsed.from_file = true;
-            let partly = !parsed.unfinished.is_empty()
-                && installed.as_ref().is_some_and(|i| parsed.serial == i.serial);
-            if parsed.kind == "available"
-                && installed
-                    .as_ref()
-                    .is_some_and(|i| i.serial > 0 && parsed.serial <= i.serial)
-                && !partly
-            {
-                let inst = installed.as_ref().unwrap();
-                parsed.kind = "up-to-date";
-                parsed.version.clear();
-                parsed.date.clear();
-                parsed.notes.clear();
-                parsed.serial = 0;
-                parsed.download_bytes = 0;
-                parsed.unfinished.clear();
-                parsed.installed_version = inst.version.clone();
-                parsed.installed_serial = inst.serial;
-            }
-            state = parsed;
-        }
-    }
+    let state = match known.and_then(|k| k.get("check")).filter(|v| v.is_object()) {
+        Some(check) => ReleaseState {
+            from_file: true,
+            ..parse_check(check)
+        },
+        None => ReleaseState::failed(
+            "`recupdate check --offline --json` gave no answer, so whether this system is up to date is not known.".to_string(),
+        ),
+    };
     (state, installed)
 }
 
@@ -593,6 +583,8 @@ pub struct CardOpts<'a> {
     pub off: bool,
     pub installed_here: &'a str,
     pub cached: Option<&'a ReleaseState>,
+    /// Where "Restart now" goes while a restart is due.
+    pub restart_url: Option<&'a str>,
     pub target_id: &'a str,
     pub card_id: &'a str,
 }
@@ -609,38 +601,41 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
         installed.map_or("", |i| i.version.as_str())
     };
 
+    let running = if state.installed_version.is_empty() { run_ver } else { &state.installed_version };
     let mut body = String::new();
-    let title = match state.kind {
-        "not-checked" => {
-            if !run_ver.is_empty() {
-                body.push_str(&format!(
-                    "<p>This system runs {}. Nothing has asked whether a newer release exists.</p>",
-                    esc(&installed_words(run_os, run_ver))
-                ));
-            } else {
-                body.push_str("<p>Nothing has asked whether a newer release exists.</p>");
-            }
-            "Not checked yet".to_string()
+    // This computer first; the panel's title is its own when it has one.
+    let mut heading = String::new();
+    if let Some((title, text)) = &state.computer_said {
+        heading = if state.computer == Computer::PartlyInstalled && !state.version.is_empty() {
+            format!("Release {} is partly installed", state.version)
+        } else {
+            title.to_string()
+        };
+        body.push_str(&format!("<p>{}</p>", esc(text)));
+    }
+    let channel_title = match state.kind {
+        "available" => Some(format!("Release {} is available", state.version)),
+        "failed" => Some("The check did not work".to_string()),
+        _ => state.channel_said.as_ref().map(|(title, _)| title.to_string()),
+    };
+    if let Some(title) = channel_title {
+        if heading.is_empty() {
+            heading = title;
+        } else {
+            body.push_str(&format!("<strong>{}</strong>", esc(&title)));
         }
+    }
+    match state.kind {
         "up-to-date" => {
-            body.push_str(&format!(
-                "<p>This system runs {}, the newest release.</p>",
-                esc(&installed_words(&state.os, &state.installed_version))
-            ));
-            "Up to date".to_string()
+            if state.channel_said.is_some() {
+                body.push_str(&format!(
+                    "<p>This system runs {}, the newest release.</p>",
+                    esc(&installed_words(run_os, running))
+                ));
+            }
         }
         "available" => {
-            let partly = !state.unfinished.is_empty();
-            let title = if partly {
-                format!("Release {} is partly installed", state.version)
-            } else {
-                format!("Release {} is available", state.version)
-            };
-            let mut said = if partly {
-                format!("The system itself is updated. {}", unfinished_words(&state.unfinished))
-            } else {
-                format!("This system runs {}.", installed_words(&state.os, &state.installed_version))
-            };
+            let mut said = format!("This system runs {}.", installed_words(run_os, running));
             if !state.date.is_empty() {
                 said.push_str(&format!(" Released {}.", html::day_utc_date(&state.date)));
             }
@@ -655,42 +650,42 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
                     esc(&state.version)
                 ));
             }
-            if !opts.installed_here.is_empty() {
-                body.push_str(&format!("<strong>{}</strong>", esc(opts.installed_here)));
+        }
+        "failed" => {
+            body.push_str(&format!("<p>{}</p>", linked_channel_text(&state.error).0));
+            if let Some(cached) = opts.cached.filter(|cached| cached.newer()) {
+                let at = if cached.checked_at.is_empty() {
+                    String::new()
+                } else {
+                    format!(" on {}", html::when_iso(&cached.checked_at))
+                };
+                let msg = if cached.automatic {
+                    format!("The automatic check{at} found release {}.", cached.version)
+                } else {
+                    format!(
+                        "The automatic check{at} found release {}, before automatic checks were turned off.",
+                        cached.version
+                    )
+                };
+                body.push_str(&format!("<p class=\"dim\">{}</p>", esc(&msg)));
             }
-            title
         }
         _ => {
-            body.push_str(&format!("<p>{}</p>", linked_channel_text(&state.error).0));
-            if let Some(cached) = opts.cached {
-                if cached.kind == "available" && !cached.unfinished.is_empty() {
-                    body.push_str(&format!(
-                        "<p>Release {} is partly installed. {}</p>",
-                        esc(&cached.version),
-                        esc(&unfinished_words(&cached.unfinished))
-                    ));
-                } else if cached.kind == "available" {
-                    let at = if cached.checked_at.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" on {}", html::when_iso(&cached.checked_at))
-                    };
-                    let msg = if cached.automatic {
-                        format!("The automatic check{at} found release {}.", cached.version)
-                    } else {
-                        format!(
-                            "The automatic check{at} found release {}, before automatic checks were turned off.",
-                            cached.version
-                        )
-                    };
-                    body.push_str(&format!("<p class=\"dim\">{}</p>", esc(&msg)));
-                }
+            if let Some((_, text)) = &state.channel_said {
+                body.push_str(&format!("<p>{}</p>", esc(text)));
             }
-            "The check did not work".to_string()
+            if state.kind == "refused" {
+                let why = format!("{}. See {CHANNEL_HELP}", state.error);
+                body.push_str(&format!("<p>{}</p>", linked_channel_text(&why).0));
+            }
         }
-    };
+    }
+    if state.newer() && !opts.installed_here.is_empty() {
+        body.push_str(&format!("<strong>{}</strong>", esc(opts.installed_here)));
+    }
+    let answered = matches!(state.kind, "up-to-date" | "available" | "not-reached");
 
-    if !state.stale.is_empty() && matches!(state.kind, "up-to-date" | "available") {
+    if !state.stale.is_empty() && answered {
         body.push_str(&format!(
             "<p><strong>The update channel may be out of date.</strong> {}</p>",
             linked_channel_text(&state.stale).0
@@ -702,7 +697,7 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
             "<p class=\"dim\">This system no longer asks whether a newer release exists by itself. Remove the &quot;check = off&quot; line from /etc/recupdate.conf to turn the daily check back on.</p>",
         );
     }
-    if !state.checked_at.is_empty() && matches!(state.kind, "up-to-date" | "available") {
+    if !state.checked_at.is_empty() && answered {
         let at = html::when_iso(&state.checked_at);
         let msg = if state.from_file {
             if state.automatic {
@@ -710,6 +705,8 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
             } else {
                 format!("Found by the automatic check on {at}, before automatic checks were turned off.")
             }
+        } else if state.kind == "not-reached" {
+            format!("The channel last answered on {at}.")
         } else {
             format!("Checked {at}.")
         };
@@ -717,33 +714,49 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
     }
 
     body.push_str("<div class=\"row\">");
-    let check_label = if state.kind == "failed" {
-        "Check again"
-    } else {
-        "Check for updates"
-    };
+    let failed = matches!(state.kind, "failed" | "refused" | "not-reached" | "unknown")
+        || state.computer == Computer::Unknown;
+    let check_label = if failed { "Check again" } else { "Check for updates" };
     body.push_str(&format!(
         "<button class=\"b\" type=\"button\" hx-post=\"{}\" hx-target=\"#{}\" hx-swap=\"outerHTML\">{}</button>",
         esc(opts.check_url),
         esc(opts.card_id),
         esc(check_label)
     ));
-    if state.kind == "available" && !opts.go_label_tpl.is_empty() && opts.installed_here.is_empty() {
-        let label = if !state.unfinished.is_empty() {
+    let finish = state.to_finish();
+    let installable = state.computer != Computer::Installing && (finish || state.newer());
+    if installable && !opts.go_label_tpl.is_empty() && (finish || opts.installed_here.is_empty()) {
+        let label = if finish {
             "Finish the update".to_string()
         } else {
             opts.go_label_tpl.replace("%1", &state.version)
         };
+        let version = if state.computer.cut_off() && !state.interrupted.is_empty() {
+            state.interrupted.as_str()
+        } else if finish && state.version.is_empty() {
+            running
+        } else {
+            state.version.as_str()
+        };
+        let finishing = if state.computer.cut_off() { "&amp;finishing=1" } else { "" };
         let dis = if opts.off { " disabled" } else { "" };
         body.push_str(&format!(
-            "<button class=\"b p\" type=\"button\"{dis} hx-get=\"{}?version={}\" hx-target=\"#{}\">{}</button>",
+            "<button class=\"b p\" type=\"button\"{dis} hx-get=\"{}?version={}{finishing}\" hx-target=\"#{}\">{}</button>",
             esc(opts.go_url),
-            html::url_encode(&state.version),
+            html::url_encode(version),
             esc(opts.target_id),
             esc(&label)
         ));
+    } else if state.computer == Computer::RestartDue {
+        if let Some(restart) = opts.restart_url {
+            body.push_str(&format!(
+                "<button class=\"b p\" type=\"button\" hx-get=\"{}\" hx-target=\"#{}\">Restart now</button>",
+                esc(restart),
+                esc(opts.target_id)
+            ));
+        }
     }
-    if state.kind == "up-to-date" && !state.installed_version.is_empty() {
+    if state.kind == "up-to-date" && state.computer.whole() && !state.installed_version.is_empty() {
         if let Some(reinstall_url) = opts.reinstall_url {
             let dis = if opts.off { " disabled" } else { "" };
             body.push_str(&format!(
@@ -755,12 +768,12 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
             ));
         }
     }
-    if state.kind == "failed" {
-        body.push_str(&html::copy_for_agent(&format!("recupdate check --json\n\n{}", state.error)).0);
+    if failed {
+        body.push_str(&html::copy_for_agent(&format!("recupdate check --json\n\n{}\n{}", state.words, state.error)).0);
     }
     body.push_str("</div>");
 
-    let panel = html::panel(Some(&title), "plain", &Html(body));
+    let panel = html::panel(Some(&heading), "plain", &Html(body));
     Html(format!("<div id=\"{}\">{}</div>", esc(opts.card_id), panel.0))
 }
 
