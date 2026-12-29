@@ -309,7 +309,7 @@ pub fn page_document(app: &App, session: &Session, opts: &ChromeOpts<'_>, conten
            <div class=\"ask\" role=\"status\">\
              <h1>Waiting for the server</h1>\
              <p>recweb is not answering. It may be restarting. This page keeps trying.</p>\
-             <p id=\"offline-long\" hidden>It has been away for more than 5 minutes. Look at the server itself: is it powered on and on the network? On its console, run: systemctl status recweb</p>\
+             <p id=\"offline-long\" hidden>It has been away for more than 5 minutes. Look at the server itself: is it powered on and on the network? On its console, run: {}</p>\
            </div>\
          </div>\
          <div id=\"poll-hook\" hidden data-poll-visible hx-get=\"/ui/poll\" hx-trigger=\"every 5s\" hx-headers='{{\"X-Recweb-Auto\":\"1\"}}' hx-swap=\"none\"></div>\
@@ -328,6 +328,7 @@ pub fn page_document(app: &App, session: &Session, opts: &ChromeOpts<'_>, conten
         content.0,
         render_status_said(opts.status_text, false).0,
         render_again_btn(opts.show_again, opts.again_url, false).0,
+        if crate::ui::words::is_systemd() { "systemctl status recweb" } else { "rc-service recweb status" },
     );
     Html(out)
 }

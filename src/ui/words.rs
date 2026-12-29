@@ -78,12 +78,30 @@ pub fn qualified(list: &Value, name: &str) -> String {
     }
 }
 
+pub fn is_systemd() -> bool {
+    std::path::Path::new("/run/systemd/system").is_dir()
+}
+
+pub fn service_command(action: &str, unit: &str) -> String {
+    if is_systemd() {
+        format!("systemctl {action} -- {unit}")
+    } else {
+        match action {
+            "enable" => format!("rc-update add {unit} default"),
+            "disable" => format!("rc-update del {unit} default"),
+            _ => format!("rc-service {unit} {action}"),
+        }
+    }
+}
+
 pub fn typed(command: &str) -> String {
-    const PREFIXES: [&str; 5] = [
+    const PREFIXES: [&str; 7] = [
         "recab",
         "recupdate",
         "recipe --system",
         "systemctl",
+        "rc-service",
+        "rc-update",
         "reboot",
     ];
     let is_root = PREFIXES.iter().any(|p| {

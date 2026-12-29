@@ -31,7 +31,7 @@ fn keep_to_itself() -> anyhow::Result<()> {
 #[command(
     name = "recweb",
     version,
-    about = "The web console of LevitateOS and EmberOS"
+    about = "The web console of LevitateOS, EmberOS and AcornOS"
 )]
 struct Cli {
     /// Address to listen on when systemd did not pass a socket.

@@ -639,7 +639,11 @@ pub fn service_ask(req: &http::Request) -> Html {
         _ => Vec::new(),
     };
     let carries_note = if unit.contains("recweb") {
-        "This console stops answering, including the page you are on. Its socket stays open: opening this address again starts it."
+        if crate::ui::words::is_systemd() {
+            "This console stops answering, including the page you are on. Its socket stays open: opening this address again starts it."
+        } else {
+            "This console stops answering, including the page you are on. Start it again from SSH or the console (rc-service recweb start)."
+        }
     } else if unit.contains("sshd") || unit.contains("ssh.service") {
         "You may lose the way you reach this server from another computer, including this console opened through an SSH tunnel."
     } else {
@@ -651,7 +655,7 @@ pub fn service_ask(req: &http::Request) -> Html {
     html::before_page(
         &format!("{verb} {unit}?"),
         &happens,
-        &format!("systemctl {action} -- {unit}"),
+        &crate::ui::words::service_command(action, unit),
         &format!("{verb} it"),
         &go,
         &cancel,
@@ -848,16 +852,20 @@ fn render_logs(answer: &Value, unit: &str, priority: &str, since: &str, text: &s
     } else {
         Vec::new()
     };
+    let log_name = if crate::ui::words::is_systemd() { "journal" } else { "system log" };
+    let log_tool = if crate::ui::words::is_systemd() { "journalctl" } else { "/var/log/messages" };
     let summary_text = if available {
         logs_summary(lines.len(), unit, since)
     } else {
-        "The journal could not be read.".to_string()
+        format!("The {log_name} could not be read.")
     };
     let summary_p = Html(format!("<p id=\"log-summary\">{}</p>", esc(&summary_text)));
     let mut out = format!("<div class=\"stack\">{}", html::head("Logs", Some(&summary_p), &actions).0);
     if !available {
-        let why = answer.get("why").and_then(Value::as_str).unwrap_or("journalctl could not be read.");
-        out.push_str(&html::panel(Some("The journal is not available"), "plain", &html::say(why, "")).0);
+        let fallback = format!("{log_tool} could not be read.");
+        let why = answer.get("why").and_then(Value::as_str).unwrap_or(&fallback);
+        let heading = format!("The {log_name} is not available");
+        out.push_str(&html::panel(Some(&heading), "plain", &html::say(why, "")).0);
         out.push_str("</div>");
         return Html(out);
     }
@@ -898,10 +906,12 @@ fn render_logs_area(answer: &Value, unit: &str, priority: &str, since: &str, tex
         .filter(|s| !s.is_empty())
         .or_else(|| lines.last().and_then(|l| l.get("cursor")).and_then(Value::as_str))
         .unwrap_or("");
+    let log_name = if crate::ui::words::is_systemd() { "journal" } else { "system log" };
     let body = if !available {
-        format!("<span class=\"ln\"><span class=\"dim\">{}</span></span>", esc(answer.get("why").and_then(Value::as_str).unwrap_or("The journal is not available.")))
+        let fallback = format!("The {log_name} is not available.");
+        format!("<span class=\"ln\"><span class=\"dim\">{}</span></span>", esc(answer.get("why").and_then(Value::as_str).unwrap_or(&fallback)))
     } else if lines.is_empty() {
-        "<span class=\"ln\"><span class=\"dim\">Nothing in the journal matches these filters.</span></span>".to_string()
+        format!("<span class=\"ln\"><span class=\"dim\">Nothing in the {log_name} matches these filters.</span></span>")
     } else {
         format_log_lines_newest_first(lines)
     };

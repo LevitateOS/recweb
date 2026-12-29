@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Installed as /etc/init.d/recweb and enabled in the default runlevel where
+# recweb is used on OpenRC. There is no socket activation on OpenRC, so recweb
+# stays running (--idle-exit-secs 0).
+description="recweb Server Web Console"
+
+supervisor=supervise-daemon
+command="/usr/bin/recweb"
+command_args="--idle-exit-secs 0"
+command_user="recweb:recweb"
+pidfile="/run/recweb.pid"
+output_logger="logger -t recweb -p daemon.info"
+error_logger="logger -t recweb -p daemon.warning"
+
+depend() {
+    need net localmount
+    use logger
+}
+
+start_pre() {
+    # The TLS private key lives in /var/lib/recweb (mode 0700).
+    checkpath -d -o recweb:recweb -m 0700 /var/lib/recweb
+}

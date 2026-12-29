@@ -4,7 +4,7 @@ The web console of EmberOS: look after your server from a browser, on a computer
 
 recweb does its work through the system's own commands ([Recipe](https://github.com/LevitateOS/recipe), [recab](https://github.com/LevitateOS/recab), [recupdate](https://github.com/LevitateOS/recupdate) and, where it is installed, [recfirewall](https://github.com/LevitateOS/recfirewall), with `systemctl` and `journalctl` for services and logs), so the browser and the command line agree. It has no AI in it and loads nothing from other websites.
 
-EmberOS installs it by default, as the package `web-console`. On LevitateOS you can build it, but no package is offered. AcornOS is not supported.
+EmberOS installs it by default, as the package `web-console`. On LevitateOS and AcornOS you can build it (OpenRC init script: `data/recweb.openrc`), but no default desktop package is offered.
 
 ## Opening it on EmberOS
 
