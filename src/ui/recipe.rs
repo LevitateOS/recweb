@@ -860,9 +860,18 @@ fn render_installed(
             let mut s = recipe
                 .and_then(|r| r.get("description").and_then(Value::as_str))
                 .map(|d| html::cut(d, 300))
-                .unwrap_or_else(|| "Its recipe is gone: no recipe for it is in the collection or the sources any more.".to_string());
+                .unwrap_or_else(|| {
+                    if words::part_of_system(item) {
+                        String::new()
+                    } else {
+                        "Its recipe is gone: no recipe for it is in the collection or the sources any more.".to_string()
+                    }
+                });
             if !s.is_empty() && !s.ends_with(['.', '!', '?', '…']) {
                 s.push('.');
+            }
+            if words::part_of_system(item) {
+                s = format!("{s} {}", words::PART_OF_SYSTEM).trim_start().to_string();
             }
             if place == "me" {
                 s.push_str(" It is in your own store: only you have it.");
@@ -899,7 +908,7 @@ fn render_installed(
                 "<a class=\"b p\" href=\"{bp}\">Check for updates</a>"
             ));
         }
-        if !is_base && blocked.is_empty() {
+        if !is_base && !words::part_of_system(item) && blocked.is_empty() {
             let ask_url = format!(
                 "/recipe/remove-ask?name={}&place={}&version={}&from=installed",
                 url_encode(iname),
@@ -1077,14 +1086,16 @@ fn render_program(
             ));
         }
         let ver = held[0].1.get("version").and_then(Value::as_str).unwrap_or("");
+        let own = words::part_of_system(held[0].1);
         let mut out = format!(
             "<div class=\"stack\"><a class=\"back\" href=\"/installed\">‹ Installed</a>\
              <div class=\"hd\" style=\"align-items:flex-start;gap:16px\">\
                <span class=\"tile big\" aria-hidden=\"true\">{}</span>\
-               <div style=\"flex:1 1 360px\"><h1>{}</h1><p>Its recipe is gone: no recipe for it is in the collection or in the sources any more. This page says what its receipt says.</p><p class=\"dim\">Version {}</p></div>\
+               <div style=\"flex:1 1 360px\"><h1>{}</h1><p>{} This page says what its receipt says.</p><p class=\"dim\">Version {}</p></div>\
              </div>",
             esc(&name.chars().next().map(|c| c.to_lowercase().to_string()).unwrap_or_default()),
             esc(name),
+            if own { words::PART_OF_SYSTEM } else { "Its recipe is gone: no recipe for it is in the collection or in the sources any more." },
             esc(ver)
         );
         let origins = list.get("sources").and_then(Value::as_array);
@@ -1146,7 +1157,9 @@ fn render_program(
             ));
         }
         rem_btns.push_str("</div>");
-        out.push_str(&html::panel(Some("Remove"), "plain", &Html(format!("<p class=\"dim\">The program is removed; its recipe is not needed for that.</p>{rem_btns}"))).0);
+        if !own {
+            out.push_str(&html::panel(Some("Remove"), "plain", &Html(format!("<p class=\"dim\">The program is removed; its recipe is not needed for that.</p>{rem_btns}"))).0);
+        }
         out.push_str("</div>");
         return Html(out);
     };
@@ -1282,7 +1295,7 @@ fn render_program(
         );
     }
     for (place, item) in &held {
-        if item.get("base").and_then(Value::as_bool) == Some(true) {
+        if item.get("base").and_then(Value::as_bool) == Some(true) || words::part_of_system(item) {
             continue;
         }
         if *place != "me" && !needed_by.is_empty() {
@@ -1692,6 +1705,7 @@ fn render_program(
     }
     let removable = !held.is_empty()
         && held[0].1.get("base").and_then(Value::as_bool) != Some(true)
+        && !words::part_of_system(held[0].1)
         && (held[0].0 == "me" || needed_by.is_empty());
     steps_html.push_str(&format!(
         "<div class=\"row\" style=\"justify-content:space-between;align-items:flex-start\">\

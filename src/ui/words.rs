@@ -273,6 +273,13 @@ fn keep_packages(arr: Option<&Vec<Value>>) -> Vec<Value> {
         .collect()
 }
 
+/// One of the system's own programs (`part_of_system`): updated like any other, never removed.
+pub fn part_of_system(item: &Value) -> bool {
+    item.get("part_of_system").and_then(Value::as_bool) == Some(true)
+}
+
+pub const PART_OF_SYSTEM: &str = "It is part of this system: an update replaces it, and it is not removed.";
+
 fn root_words(many: bool, root: &str, plain: &str) -> String {
     if many && !root.is_empty() {
         format!("{plain} ({root})")
