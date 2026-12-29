@@ -2,7 +2,7 @@
 
 use crate::html::{self, esc, Html};
 use crate::server::Session;
-use crate::ui::words;
+use crate::ui::{states, words};
 use crate::wire::{Failure, OutputLine};
 use serde_json::{json, Value};
 
@@ -39,6 +39,12 @@ pub fn read_recab_status(answer: Option<&Value>) -> Result<Value, Failure> {
         return Err(Failure::new(
             crate::wire::FailureKind::Failed,
             "recab did not say which root is used and which is the other one.",
+        ));
+    }
+    if states::read(v).is_none() {
+        return Err(Failure::new(
+            crate::wire::FailureKind::Refused,
+            "recab did not name the state of both roots in a way recweb knows (it needs recab 0.5.0).",
         ));
     }
     Ok(v.clone())
@@ -115,10 +121,6 @@ pub fn change_words(change: &Value) -> String {
 
 pub fn service_name(unit: &str) -> String {
     html::cap(unit.strip_suffix(".service").unwrap_or(unit))
-}
-
-pub fn not_default(status: &Value) -> bool {
-    status.get("booted_is_default").and_then(Value::as_bool) == Some(false)
 }
 
 pub fn copy_unfinished(status: &Value) -> bool {
@@ -232,53 +234,31 @@ pub fn missing_words(status: &Value, starts: &str) -> String {
 }
 
 pub fn bands(status: &Value, after: Option<(usize, usize)>) -> Html {
-    let booted = status.get("booted").and_then(Value::as_str).unwrap_or("A");
-    let other = status.get("other").and_then(Value::as_str).unwrap_or("B");
+    let Some((booted_state, other_state)) = states::read(status) else {
+        return Html(String::new());
+    };
+    let facts = states::Facts::of(status);
+    let says = states::says(booted_state, other_state, &facts);
+    let booted = facts.booted.as_str();
+    let other = facts.other.as_str();
     let mine = changes_of(status, booted).len();
     let its = changes_of(status, other).len();
-    let unfinished =
-        status.get("other_bootable").and_then(Value::as_bool) == Some(false) || copy_unfinished(status);
-    let apart = unfinished || mine > 0 || its > 0;
-    let own = |count: usize| {
-        if mine > 0 && its > 0 {
-            format!("{} of its own", changes_words(count))
-        } else {
-            changes_words(count)
-        }
+    let (unusable, unfinished) = match other_state {
+        states::Other::BeingWritten | states::Other::CopyCutOff => (true, true),
+        states::Other::ChangeCutOff
+        | states::Other::CannotStart
+        | states::Other::ShouldNotStart
+        | states::Other::DidNotStart => (true, false),
+        states::Other::NotComparable
+        | states::Other::BothChanged
+        | states::Other::Ahead
+        | states::Other::Behind
+        | states::Other::SameNotChecked
+        | states::Other::Same => (false, false),
     };
+    let apart = unusable || mine > 0 || its > 0;
 
-    let here_side = if unfinished || !apart {
-        String::new()
-    } else if mine > 0 {
-        own(mine)
-    } else {
-        "No changes".to_string()
-    };
-    let here_full = if unfinished { 0 } else { mine };
-
-    let (there_note, there_side, there_warn, there_full, there_ring) = if unfinished {
-        ("Cannot be started yet", "Not finished".to_string(), true, 0, 0)
-    } else {
-        let note = if mine > 0 {
-            "The system from before"
-        } else {
-            "Changes go in here"
-        };
-        if let Some((f, r)) = after {
-            (note, "Will have all of this".to_string(), false, f, r)
-        } else {
-            let side = if its > 0 {
-                own(its)
-            } else if mine > 0 {
-                format!("Missing {}", changes_words(mine))
-            } else {
-                String::new()
-            };
-            (note, side, mine > 0, 0, its)
-        }
-    };
-
-    let lane = |letter: &str, is_booted: bool, note: &str, side: &str, warn: bool, full: usize, ring: usize| {
+    let lane = |letter: &str, is_booted: bool, lock: &str, words: &str, warn: bool, full: usize, ring: usize| {
         let cls = if is_booted { "lane on" } else { "lane" };
         let mut dots = String::new();
         if full + ring > 0 && full + ring <= 12 {
@@ -289,19 +269,23 @@ pub fn bands(status: &Value, after: Option<(usize, usize)>) -> Html {
                 dots.push_str("<i></i>");
             }
         }
-        let side_cls = if warn { "differs warn" } else { "differs" };
+        let words_cls = if warn { " class=\"warn\"" } else { "" };
         format!(
-            "<div class=\"{cls}\"><b class=\"letter\">{}</b><div><strong class=\"state\">{}{}</strong><span>{}</span></div><span class=\"dots\" aria-hidden=\"true\">{dots}</span><strong class=\"{side_cls}\">{}</strong></div>",
+            "<div class=\"{cls}\"><b class=\"letter\">{}</b><div><strong class=\"state\">{}{}</strong><span{words_cls}>{}</span></div><span class=\"dots\" aria-hidden=\"true\">{dots}</span><strong class=\"differs\"></strong></div>",
             esc(letter),
-            html::lock_svg_filled(!is_booted),
-            if is_booted { "Locked" } else { "Open" },
-            esc(note),
-            esc(side)
+            html::lock_svg_filled(lock == "Open"),
+            esc(lock),
+            esc(words)
         )
     };
 
-    let here_html = lane(booted, true, "You are using this one", &here_side, false, here_full, 0);
-    let there_html = lane(other, false, there_note, &there_side, there_warn, there_full, there_ring);
+    let here = if unfinished { 0 } else { mine };
+    let here_html = lane(booted, true, "Locked", &says.under_booted, false, here, 0);
+    let lock = if facts.mounted() { "Open" } else { "Not mounted" };
+    let there_html = match after {
+        Some((full, ring)) => lane(other, false, lock, "Will have all of this", false, full, ring),
+        None => lane(other, false, lock, &says.under_other, unusable, 0, if unfinished { 0 } else { its }),
+    };
     let (top, bot) = if booted == "A" {
         (here_html, there_html)
     } else {

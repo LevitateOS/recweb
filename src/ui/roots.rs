@@ -3,6 +3,7 @@
 use crate::html::{self, esc, url_encode, Html};
 use crate::server::{http, App, Session};
 use crate::ui::release::{self, CardOpts};
+use crate::ui::states::{self, Booted, Button, Other, Part};
 use crate::ui::words;
 use crate::wire::{Failure, FailureKind};
 use serde_json::{json, Value};
@@ -167,7 +168,9 @@ pub fn page(app: &App, session: &Session, req: &http::Request) -> Result<(Html, 
 
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
     let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
-    let status_line = format!("You are using {booted}. It is locked, and {other} is open.");
+    let is_open = s.get("other_mount").and_then(Value::as_str).is_some_and(|m| !m.is_empty());
+    let open = if is_open { "open" } else { "not mounted" };
+    let status_line = format!("You are using {booted}. It is locked, and {other} is {open}.");
     let html = render_list(session, &data, s);
     Ok((html, "A and B".to_string(), status_line))
 }
@@ -187,16 +190,70 @@ fn hidden_settings(session: &Session, data: &RootsData) -> Vec<Value> {
         .collect()
 }
 
+/// One button of the states' table. `main` is the one that stands out.
+fn state_button(which: Button, main: bool, facts: &states::Facts, s: &Value, copy_text: &str) -> String {
+    let (booted, other) = (facts.booted.as_str(), facts.other.as_str());
+    let cls = if main { "b p" } else { "b" };
+    let get = |class: &str, url: &str, label: &str| {
+        format!("<button class=\"{class}\" type=\"button\" hx-get=\"{url}\" hx-target=\"#slot\">{}</button>", esc(label))
+    };
+    match which {
+        Button::Copy => html::form_button("/roots/copy-start", &format!("Copy {booted} to {other}"), main, false, &[], "#slot").0,
+        Button::Keep => get(cls, "/roots/keep-ask", &format!("Keep {booted}")),
+        // The one button in red: it restarts into a root that lacks nothing known.
+        Button::RestartInto => get(if main { "b red" } else { "b" }, "/roots/restart-ask?pick=1", &format!("Restart into {other}")),
+        Button::Start => get(cls, "/roots/warn", &format!("Start {other}…")),
+        Button::StartAgain => {
+            let lacks = !release::changes_of(s, booted).is_empty()
+                || s.get("relation").and_then(Value::as_str) == Some("unknown");
+            let url = if lacks { "/roots/warn" } else { "/roots/restart-ask?pick=1" };
+            get(cls, url, &format!("Start {other} again"))
+        }
+        Button::Look => html::form_button("/roots/look", "Look", main, false, &[], "#slot").0,
+        Button::Agent => {
+            let mut btn = html::copy_for_agent(copy_text).0;
+            if main {
+                btn = btn.replacen("class=\"b\"", "class=\"b p\"", 1);
+            }
+            btn
+        }
+        Button::Release => get(cls, "/roots/release-ask", &format!("Put the newest release in {other}")),
+        Button::Log => format!(
+            "<a class=\"b\" href=\"/logs?unit={}\">Open its log</a>",
+            esc(&url_encode(facts.failed.first().map(String::as_str).unwrap_or("")))
+        ),
+    }
+}
+
+/// The buttons of one part of the page, the main one last as the foot has it.
+fn state_buttons(part: &Part, facts: &states::Facts, s: &Value, beside: Option<&(String, String)>) -> Vec<String> {
+    let mut copy_text = format!("{}\n{}", part.headline, part.line);
+    if let Some((title, line)) = beside {
+        copy_text.push_str(&format!("\n{title}\n{line}"));
+    }
+    if !facts.failed.is_empty() {
+        copy_text.push_str(&format!("\nFailed units: {}.", facts.failed.join(", ")));
+    }
+    copy_text.push_str("\n`recab status --json` says more.");
+    part.also
+        .iter()
+        .map(|b| state_button(*b, false, facts, s, &copy_text))
+        .chain(part.main.map(|b| state_button(b, true, facts, s, &copy_text)))
+        .collect()
+}
+
 fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
     let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
+    // `read_recab_status` lets no status through without both states.
+    let Some((booted_state, other_state)) = states::read(s) else {
+        return Html(String::new());
+    };
+    let facts = states::Facts::of(s);
+    let says = states::says(booted_state, other_state, &facts);
+    let restarting = booted_state == Booted::Restarting;
     let mine = release::changes_of(s, booted);
     let its = release::changes_of(s, other);
-    let by_hand_checked = s.get("by_hand_checked").and_then(Value::as_bool) == Some(true);
-    let unfinished = s.get("unfinished").and_then(Value::as_str).unwrap_or("");
-    let other_bootable = s.get("other_bootable").and_then(Value::as_bool) != Some(false);
-    let relation = s.get("relation").and_then(Value::as_str).unwrap_or("");
-    let startup = s.get("startup").and_then(Value::as_str).unwrap_or("");
 
     let (full_map, open_set, has_compared) = session
         .ui
@@ -204,173 +261,69 @@ fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
         .map(|ui| (ui.recab_full.clone(), ui.recab_open.clone(), ui.recab_compared.is_some()))
         .unwrap_or_default();
 
-    let copy_btn = |main: bool| {
-        html::form_button("/roots/copy-start", &format!("Copy {booted} to {other}"), main, false, &[], "#slot").0
-    };
-    let start_older_btn = |main: bool| {
-        let cls = if main { "b p" } else { "b" };
-        format!("<button class=\"{cls}\" type=\"button\" hx-get=\"/roots/warn\" hx-target=\"#slot\">Start {other}…</button>")
-    };
-
-    let (title, body, notices, quiet, empty, actions): (String, String, Vec<Html>, bool, String, Vec<String>) =
-        if let Some(going) = &data.going {
-            let gid = going.get("id").and_then(Value::as_str).unwrap_or("");
-            let (t, _) = release::roots_run_words(going, booted, other);
-            (
-                t,
-                format!("You can keep using {booted}. {other} cannot be started until this is finished."),
-                Vec::new(),
-                true,
-                String::new(),
-                vec![format!(
-                    "<a class=\"b p\" href=\"/run/{}\">Show how far it is</a>",
-                    esc(gid)
-                )],
-            )
-        } else if startup == "held_back" {
-            let units: Vec<String> = s
-                .get("new_failures")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect();
-            let nt = if units.is_empty() {
-                "A service did not start".to_string()
-            } else {
-                let pretty: Vec<String> = units.iter().map(|u| release::service_name(u)).collect();
-                format!("{} did not start", html::list_words(&pretty))
-            };
-            let words_line = format!("It did start on {other}. All other services are running.");
-            let log_href = format!("/logs?unit={}", url_encode(units.first().map(String::as_str).unwrap_or("")));
-            let copy = format!("{nt} on root {booted}.\n{words_line} It did not happen on root {other}. Failed units: {}.", units.join(", "));
-            let nbody = format!(
-                "<p>{}</p><div class=\"row\"><a class=\"b\" href=\"{}\">Open its log</a>{}</div>",
-                esc(&words_line),
-                esc(&log_href),
-                html::copy_for_agent(&copy).0
-            );
-            (
-                format!("{booted} is running, but not everything started"),
-                format!("The next start goes back to {other}, unless you keep {booted}."),
-                vec![html::panel(Some(&nt), "open", &Html(nbody))],
-                false,
-                String::new(),
-                vec![
-                    copy_btn(false),
-                    format!("<button class=\"b\" type=\"button\" hx-get=\"/roots/keep-ask\" hx-target=\"#slot\">Keep {booted}</button>"),
-                    format!("<button class=\"b p\" type=\"button\" hx-get=\"/roots/restart-ask?pick=1\" hx-target=\"#slot\">Restart into {other}</button>"),
-                ],
-            )
+    // A job started in this console leads while it runs.
+    let going = data.going.as_ref().filter(|_| !restarting);
+    let (title, body, actions) = if let Some(going) = going {
+        let gid = going.get("id").and_then(Value::as_str).unwrap_or("");
+        let (title, body) = if other_state == Other::BeingWritten {
+            (says.lead.headline.clone(), says.lead.line.clone())
         } else {
-            let notices = build_notices(session, data, s, &its, has_compared);
-            if release::copy_unfinished(s) || !other_bootable {
-                let what = if unfinished == "recipe" { "A change" } else { "A copy or update" };
-                let mut ns = vec![html::panel(
-                    Some(&format!("{what} into {other} did not finish")),
-                    "open",
-                    &html::say(&format!("{other} cannot be started until this is finished. {booted}, which you are using, is untouched."), ""),
-                )];
-                ns.extend(notices);
-                (
-                    format!("{other} is not finished"),
-                    format!("Copy {booted} to {other} to finish it."),
-                    ns,
-                    false,
-                    String::new(),
-                    vec![copy_btn(true)],
-                )
-            } else if relation == "unknown" {
-                let why = unknown_why(s);
-                (
-                    "recab cannot tell how A and B compare".to_string(),
-                    if why.is_empty() {
-                        format!("There is no record yet of when they were last the same. Copy {booted} to {other} once, and recab can tell from then on.")
-                    } else {
-                        why
-                    },
-                    notices,
-                    false,
-                    String::new(),
-                    vec![start_older_btn(false), copy_btn(true)],
-                )
-            } else if mine.is_empty() && its.is_empty() {
-                (
-                    if by_hand_checked { "A and B are the same" } else { "A and B have the same programs" }.to_string(),
-                    format!("You are using {booted}. Changes go into {other}, so there is always one that works."),
-                    notices,
-                    false,
-                    if by_hand_checked {
-                        format!("Ask your AI for a change, or change files in {other} yourself. Whatever is different shows up here.")
-                    } else {
-                        String::new()
-                    },
-                    vec![
-                        copy_btn(false),
-                        format!("<button class=\"b p\" type=\"button\" hx-get=\"/roots/release-ask\" hx-target=\"#slot\">Put the newest release in {other}</button>"),
-                    ],
-                )
-            } else if !mine.is_empty() && !its.is_empty() {
-                (
-                    "A and B each have changes the other does not".to_string(),
-                    if release::holds_release(&its) {
-                        format!("{other} holds another release, waiting to be started. Copying {booted} to {other} removes that release.")
-                    } else {
-                        format!("Copying {booted} to {other} can keep what only {other} has.")
-                    },
-                    notices,
-                    false,
-                    String::new(),
-                    vec![start_older_btn(false), copy_btn(true)],
-                )
-            } else if !its.is_empty() {
-                (
-                    format!("{other} has {} to try", release::changes_words(its.len())),
-                    format!("Restart to use {other}. {}", release::goes_back_by_itself(other, booted)),
-                    notices,
-                    false,
-                    String::new(),
-                    vec![
-                        copy_btn(false),
-                        format!("<button class=\"b p\" type=\"button\" hx-get=\"/roots/restart-ask?pick=1\" hx-target=\"#slot\">Restart into {other}</button>"),
-                    ],
-                )
-            } else {
-                (
-                    format!("{other} is older than {booted}"),
-                    format!("It is your way back, until you copy {booted} to it."),
-                    notices,
-                    false,
-                    String::new(),
-                    vec![start_older_btn(false), copy_btn(true)],
-                )
-            }
+            (release::roots_run_words(going, booted, other).0, format!("You can keep using {booted}."))
         };
+        let show = format!("<a class=\"b p\" href=\"/run/{}\">Show how far it is</a>", esc(gid));
+        (title, body, vec![show])
+    } else {
+        (
+            says.lead.headline.clone(),
+            says.lead.line.clone(),
+            state_buttons(&says.lead, &facts, s, says.beside.as_ref()),
+        )
+    };
 
     let mut out = format!(
         "<div class=\"stack\">{}{}",
         html::head_text(&title, &body, &[]).0,
         release::bands(s, None).0
     );
-    for n in notices {
+    if let Some(below) = &says.below {
+        let buttons = state_buttons(below, &facts, s, None).join("");
+        let panel = format!("<p>{}</p><div class=\"row\">{buttons}</div>", esc(&below.line));
+        out.push_str(&html::panel(Some(&below.headline), "open", &Html(panel)).0);
+    } else if going.is_some() && !matches!(booted_state, Booted::Unknown | Booted::Kept) {
+        out.push_str(&html::say(&says.under_booted, "dim").0);
+    }
+    if let Some((title, line)) = says.beside.as_ref().filter(|_| going.is_none()) {
+        let tone = if title.is_empty() { "plain" } else { "open" };
+        out.push_str(&html::panel(Some(title), tone, &html::say(line, "")).0);
+    }
+    for n in build_notices(session, data, s, booted_state, other_state, &its, has_compared) {
         out.push_str(&n.0);
     }
 
     // Changes panel
-    let mut changes: Vec<Value> = if quiet { Vec::new() } else { mine.clone() };
-    if !quiet {
+    let listed = match other_state {
+        Other::BeingWritten | Other::CopyCutOff => false,
+        Other::ChangeCutOff
+        | Other::CannotStart
+        | Other::ShouldNotStart
+        | Other::DidNotStart
+        | Other::NotComparable
+        | Other::BothChanged
+        | Other::Ahead
+        | Other::Behind
+        | Other::SameNotChecked
+        | Other::Same => going.is_none() && !restarting,
+    };
+    let mut changes: Vec<Value> = Vec::new();
+    if listed {
+        changes.extend(mine.iter().cloned());
         changes.extend(its.iter().cloned());
     }
     let files_place = match s.get("other_mount").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         Some(m) => format!("<p class=\"dim\">The files of {} are in <span class=\"m\">{}</span>.</p>", esc(other), esc(m)),
         None => format!("<p class=\"dim\">{} is not mounted.</p>", esc(other)),
     };
-    if changes.is_empty() {
-        if !empty.is_empty() {
-            out.push_str(&html::panel(Some("Nothing is different"), "plain", &Html(format!("<p>{}</p>{files_place}", esc(&empty)))).0);
-        }
-    } else {
+    if !changes.is_empty() {
         out.push_str("<section class=\"panel rows\" aria-label=\"What differs\">");
         for one in &changes {
             let root_letter = one.get("root").and_then(Value::as_str).unwrap_or("");
@@ -401,11 +354,18 @@ fn render_list(session: &Session, data: &RootsData, s: &Value) -> Html {
             );
         }
         out.push_str("</section>");
+    }
+    if !restarting {
         out.push_str(&files_place);
     }
 
     if !actions.is_empty() {
         out.push_str(&format!("<div class=\"row foot\">{}</div>", actions.join("")));
+    }
+    // While the computer goes back, nothing is offered.
+    if restarting {
+        out.push_str("</div>");
+        return Html(out);
     }
 
     // Updates section
@@ -458,9 +418,23 @@ fn unknown_why(s: &Value) -> String {
     }
 }
 
-fn build_notices(session: &Session, data: &RootsData, s: &Value, its: &[Value], has_compared: bool) -> Vec<Html> {
+/// The facts beside a state, each with its own panel.
+fn build_notices(
+    session: &Session,
+    data: &RootsData,
+    s: &Value,
+    booted_state: Booted,
+    other_state: Other,
+    its: &[Value],
+    has_compared: bool,
+) -> Vec<Html> {
+    // While the computer goes back, nothing is offered.
+    if booted_state == Booted::Restarting {
+        return Vec::new();
+    }
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
     let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
+    let settled = matches!(booted_state, Booted::Unknown | Booted::Kept);
     let mut all = Vec::new();
     if let Some(fstab) = s.pointer("/settings_set_aside/fstab").and_then(Value::as_str).filter(|v| !v.is_empty()) {
         let this_boot = s.pointer("/settings_set_aside/this_boot").and_then(Value::as_bool) == Some(true);
@@ -474,47 +448,20 @@ fn build_notices(session: &Session, data: &RootsData, s: &Value, its: &[Value], 
         );
         all.push(html::panel(Some("Your change to /etc/fstab was set aside"), "open", &Html(body)));
     }
-    let unfinished = s.get("unfinished").and_then(Value::as_str).unwrap_or("");
-    let other_bootable = s.get("other_bootable").and_then(Value::as_bool) != Some(false);
-    let other_writing = s.get("other_writing").and_then(Value::as_bool) == Some(true);
-    if (unfinished == "recipe" && other_bootable) || (unfinished.is_empty() && other_writing) {
-        all.push(html::panel(
-            Some(&format!("A change into {other} is not finished")),
-            "open",
-            &html::say(&format!("Recipe is still writing into {other}, or was interrupted. Wait for it, or ask for the change again."), ""),
-        ));
+    if booted_state == Booted::Kept && s.get("startup").and_then(Value::as_str) == Some("inconclusive") {
+        all.push(html::panel(None, "open", &html::say(&format!("{booted} did not finish starting."), "")));
     }
-    if s.get("other_healthy").and_then(Value::as_bool) == Some(false) {
-        let mut lines = release::each_without_commands(s.get("other_problems"));
-        if lines.is_empty() {
-            lines.push("The checks at this start found a problem.".to_string());
-        }
-        lines.push(format!("Copying {booted} to {other} may fix this."));
-        let body = lines.iter().map(|l| html::say(l, "").0).collect::<String>();
-        all.push(html::panel(Some(&format!("{other} should not be started")), "open", &Html(body)));
+    if s.pointer("/other_did_not_start/changed_since").and_then(Value::as_bool) == Some(true) {
+        all.push(html::panel(None, "plain", &html::say(&format!("{other} did not start well before this change."), "")));
     }
     let notes = release::each_without_commands(s.get("other_notes"));
     if !notes.is_empty() {
         let body = notes.iter().map(|l| html::say(l, "").0).collect::<String>();
         all.push(html::panel(Some(&format!("About {other}")), "plain", &Html(body)));
     }
-    if release::not_default(s) {
-        let starting = s.get("startup").and_then(Value::as_str) == Some("starting");
-        let title = if starting {
-            format!("{booted} is still starting")
-        } else {
-            format!("The next start does not use {booted}")
-        };
-        let msg = if starting {
-            "When it has started well it stays. You can also keep it now.".to_string()
-        } else {
-            format!("It goes back to {}, unless you keep {booted}.", s.get("boot_default").and_then(Value::as_str).unwrap_or(other))
-        };
-        let body = format!(
-            "<p>{}</p><div class=\"row\"><button class=\"b\" type=\"button\" hx-get=\"/roots/keep-ask\" hx-target=\"#slot\">Keep {}</button></div>",
-            esc(&msg), esc(booted)
-        );
-        all.push(html::panel(Some(&title), "open", &Html(body)));
+    if other_state == Other::BothChanged && release::holds_release(its) {
+        let words = format!("Copying {booted} to {other} removes the release that waits in {other}.");
+        all.push(html::panel(None, "open", &html::say(&words, "")));
     }
     if s.get("next_boot_once").and_then(Value::as_str) == Some(other) {
         let btn = html::form_button("/roots/boot-other", &format!("Do not start {other}"), false, false, &[("cancel", "1")], "#slot");
@@ -545,8 +492,19 @@ fn build_notices(session: &Session, data: &RootsData, s: &Value, its: &[Value], 
         let body = "<p>You can use the original under Settings of both.</p><div class=\"row\"><a class=\"b\" href=\"#settings\">Settings of both</a></div>";
         all.push(html::panel(Some(&t), "open", &Html(body.to_string())));
     }
-    let by_hand_checked = s.get("by_hand_checked").and_then(Value::as_bool) == Some(true);
-    if !by_hand_checked && unfinished.is_empty() && other_bootable {
+    // Where the states' own line and button say it, it is not said twice.
+    let may_be_longer = match other_state {
+        Other::NotComparable | Other::BothChanged | Other::Ahead | Other::Behind => true,
+        Other::SameNotChecked => !settled,
+        Other::BeingWritten
+        | Other::CopyCutOff
+        | Other::ChangeCutOff
+        | Other::CannotStart
+        | Other::ShouldNotStart
+        | Other::DidNotStart
+        | Other::Same => false,
+    };
+    if may_be_longer && s.get("by_hand_checked").and_then(Value::as_bool) != Some(true) {
         let body = format!(
             "{}<div class=\"row\"><button class=\"b\" type=\"button\" hx-post=\"/roots/look\" hx-target=\"#slot\">Look</button></div>",
             if session.admin_on() { "" } else { "<p>It asks for the administrator password.</p>" }
@@ -869,6 +827,8 @@ pub fn warn_older(session: &Session) -> Result<Html, Failure> {
     let relation = s.get("relation").and_then(Value::as_str).unwrap_or("");
     let title = if relation == "unknown" {
         format!("{other} may be older than {booted}")
+    } else if listed.is_empty() {
+        format!("Start {other}?")
     } else {
         format!("{other} is older than {booted}")
     };
@@ -908,7 +868,7 @@ pub fn warn_older(session: &Session) -> Result<Html, Failure> {
 pub fn keep_ask(session: &Session) -> Result<Html, Failure> {
     let s = release::read_recab_status(Some(&session.ask("recab.status", json!({}))?))?;
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
-    let startup = s.get("startup").and_then(Value::as_str).unwrap_or("");
+    let state = states::read(&s).map(|(booted, _)| booted);
     let units: Vec<String> = s
         .get("new_failures")
         .and_then(Value::as_array)
@@ -918,10 +878,10 @@ pub fn keep_ask(session: &Session) -> Result<Html, Failure> {
         .map(release::service_name)
         .collect();
     let mut happens = vec![format!("Every start uses {booted} from now on.")];
-    if startup == "held_back" && !units.is_empty() {
+    if state == Some(Booted::HeldBack) && !units.is_empty() {
         happens.push(format!("Keeping {booted} does not repair what did not start: {}.", html::list_words(&units)));
     }
-    if startup == "starting" {
+    if state == Some(Booted::Starting) {
         happens.push(format!("{booted} has not finished starting. It is kept whatever its start still shows."));
     }
     happens.push(words::admin_line(session).to_string());

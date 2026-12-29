@@ -3,6 +3,7 @@
 use crate::html::{self, esc, url_encode, Html};
 use crate::server::{http, Session};
 use crate::ui::release;
+use crate::ui::states::{self, Booted, Other};
 use crate::wire::Failure;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -59,6 +60,47 @@ fn roots_of(recab: Option<&Value>) -> Option<(&str, &str, &str)> {
 
 fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// What of A and B needs a look: the states' headline and line, or a fact
+/// beside them.
+fn roots_need(s: &Value) -> Option<(String, String)> {
+    let (booted, other) = states::read(s)?;
+    let facts = states::Facts::of(s);
+    let (b, o) = (facts.booted.clone(), facts.other.clone());
+    let lead = states::says(booted, other, &facts).lead;
+    let from_states = Some((lead.headline, lead.line));
+    let settled = matches!(booted, Booted::Unknown | Booted::Kept);
+    let (urgent, worth_it) = match other {
+        Other::BeingWritten
+        | Other::CopyCutOff
+        | Other::ChangeCutOff
+        | Other::CannotStart
+        | Other::ShouldNotStart
+        | Other::DidNotStart => (true, true),
+        Other::NotComparable | Other::BothChanged | Other::Ahead | Other::Behind => (false, true),
+        Other::SameNotChecked | Other::Same => (false, false),
+    };
+    if !settled || urgent {
+        return from_states;
+    }
+    if s.pointer("/settings_set_aside/fstab").is_some_and(|v| !v.is_null() && v != false)
+        && s.pointer("/settings_set_aside/this_boot").and_then(Value::as_bool) == Some(true)
+    {
+        let om = s.get("other_mount").and_then(Value::as_str).unwrap_or("/run/recab/other");
+        return Some(("Your change to /etc/fstab was set aside".to_string(), format!("Mounts belong to A and B each. Put the line into {om}/etc/fstab and restart into {o}.")));
+    }
+    if let Some(kept @ ("locked" | "temporary")) = s.get("settings").and_then(Value::as_str) {
+        let reason = release::without_commands(s.get("settings_reason").and_then(Value::as_str).unwrap_or(""));
+        return Some((
+            if kept == "locked" { "The settings are locked at this start" } else { "Changes to settings are lost at the next start" }.to_string(),
+            if reason.is_empty() { "This start uses the settings the system ships.".to_string() } else { reason },
+        ));
+    }
+    if booted == Booted::Kept && s.get("startup").and_then(Value::as_str) == Some("inconclusive") {
+        return Some((format!("{b} did not finish starting"), "See A and B for what you can do.".to_string()));
+    }
+    from_states.filter(|_| worth_it)
 }
 
 // ------------------------------------------------------------------ /overview
@@ -141,72 +183,7 @@ pub fn overview(session: &Session) -> Result<(Html, String, String), Failure> {
         needs.push(("The update channel may be out of date".to_string(), rstate.stale.clone(), "See the release".to_string(), rtarget.to_string()));
     }
     if let Some(s) = &recab {
-        let b = s.get("booted").and_then(Value::as_str).unwrap_or("A");
-        let o = s.get("other").and_then(Value::as_str).unwrap_or("B");
-        let startup = s.get("startup").and_then(Value::as_str).unwrap_or("");
-        let row = if startup == "held_back" {
-            let failed: Vec<String> = s
-                .get("new_failures")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(release::service_name)
-                .collect();
-            Some((
-                format!("{b} is running, but not everything started"),
-                format!(
-                    "{}The next start goes back to {o}, unless you keep {b}.",
-                    if failed.is_empty() { String::new() } else { format!("{} did not start. ", html::list_words(&failed)) }
-                ),
-            ))
-        } else if release::not_default(s) && !matches!(startup, "starting" | "restarting") {
-            let def = s.get("boot_default").and_then(Value::as_str).unwrap_or(o);
-            Some((format!("The next start does not use {b}"), format!("It goes back to {def}, unless you keep {b}.")))
-        } else if release::copy_unfinished(s) || s.get("other_bootable").and_then(Value::as_bool) == Some(false) {
-            Some((format!("{o} is not finished"), format!("{o} cannot be started. Copy {b} to {o} to finish it.")))
-        } else if s.pointer("/settings_set_aside/fstab").is_some_and(|v| !v.is_null() && v != false)
-            && s.pointer("/settings_set_aside/this_boot").and_then(Value::as_bool) == Some(true)
-        {
-            let om = s.get("other_mount").and_then(Value::as_str).unwrap_or("/run/recab/other");
-            Some(("Your change to /etc/fstab was set aside".to_string(), format!("Mounts belong to A and B each. Put the line into {om}/etc/fstab and restart into {o}.")))
-        } else if matches!(s.get("settings").and_then(Value::as_str), Some("locked" | "temporary")) {
-            let locked = s.get("settings").and_then(Value::as_str) == Some("locked");
-            let reason = release::without_commands(s.get("settings_reason").and_then(Value::as_str).unwrap_or(""));
-            Some((
-                if locked { "The settings are locked at this start" } else { "Changes to settings are lost at the next start" }.to_string(),
-                if reason.is_empty() { "This start uses the settings the system ships.".to_string() } else { reason },
-            ))
-        } else if s.get("other_healthy").and_then(Value::as_bool) == Some(false) {
-            let p = release::each_without_commands(s.get("other_problems"))
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| "Its checks found a problem.".to_string());
-            Some((format!("{o} should not be started"), p))
-        } else if s.get("relation").and_then(Value::as_str) == Some("unknown") {
-            Some(("recab cannot tell how A and B compare".to_string(), "See A and B for what it knows and what you can do.".to_string()))
-        } else {
-            let its = release::changes_of(s, o);
-            let mine_c = release::changes_of(s, b);
-            if !its.is_empty() && !mine_c.is_empty() {
-                Some((
-                    "A and B each have changes the other does not".to_string(),
-                    if release::holds_release(&its) {
-                        format!("{o} holds another release, waiting to be started. Copying {b} to {o} removes that release.")
-                    } else {
-                        format!("Copying {b} to {o} can keep what only {o} has.")
-                    },
-                ))
-            } else if !its.is_empty() {
-                Some((
-                    format!("{o} has {} to try", release::changes_words(its.len())),
-                    format!("Restart to use {o}. {}", release::goes_back_by_itself(o, b)),
-                ))
-            } else {
-                None
-            }
-        };
-        if let Some((t, d)) = row {
+        if let Some((t, d)) = roots_need(s) {
             needs.push((t, d, "See A and B".to_string(), "/roots".to_string()));
         }
     }

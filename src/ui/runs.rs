@@ -3,6 +3,7 @@
 use crate::html::{self, esc, url_encode, Html};
 use crate::server::{http, Session, Transport};
 use crate::ui::release;
+use crate::ui::states;
 use crate::ui::words;
 use crate::wire::{Failure, FailureKind, OutputLine, Pushed, RunEnd};
 use serde_json::{json, Value};
@@ -618,7 +619,7 @@ fn write_run_verdict(
     let o_cap = html::cap(other);
     let untouched = format!("{b_cap}, which you are using, was not changed.");
     let noted = session.ui.lock().ok().and_then(|ui| ui.recab_copy_noted.clone()).unwrap_or_default();
-    let half = status.is_some_and(|s| s.get("unfinished").and_then(Value::as_str).is_some_and(|u| !u.is_empty() && u != "recipe"));
+    let half = status.and_then(states::read).is_some_and(|(_, other)| other == states::Other::CopyCutOff);
     let finish_copy = html::form_button("/roots/copy", "Finish copying", true, false, &[], "#slot").0;
 
     let (title, tone, lines, actions) = if outcome == "done" && op == "recab.copy" {

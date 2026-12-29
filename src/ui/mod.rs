@@ -6,6 +6,7 @@ pub mod recipe;
 pub mod release;
 pub mod roots;
 pub mod runs;
+pub mod states;
 pub mod server_pages;
 pub mod updater;
 pub mod words;

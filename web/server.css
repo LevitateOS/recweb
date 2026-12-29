@@ -25,6 +25,8 @@
 .lane .state{display:flex;align-items:center;gap:7px}
 .lane .state svg{width:15px;height:15px;flex:none}
 .lane .differs{text-align:right}
+.lane span.warn{color:var(--warn)}
+.b.red{border-color:var(--wrong);background:var(--wrong);color:#fff;font-weight:600}
 .dots{display:flex;align-items:center}
 .dots i{width:12px;height:12px;flex:none;border:2px solid var(--accent);border-radius:50%}
 .dots i.full{background:var(--accent)}
