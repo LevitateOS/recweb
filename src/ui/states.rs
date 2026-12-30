@@ -290,7 +290,7 @@ fn usual(other: Other, f: &Facts) -> (String, Part) {
             format!("{} of its own", release::changes_words(f.its)),
             part(
                 "A and B each have changes the other does not",
-                format!("Copying {a} to {b} keeps what only {b} has."),
+                format!("Copying {a} to {b} erases what only {b} has."),
                 Some(Button::Copy),
                 &[Button::Start],
             ),

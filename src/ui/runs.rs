@@ -620,12 +620,10 @@ fn write_run_verdict(
     let untouched = format!("{b_cap}, which you are using, was not changed.");
     let noted = session.ui.lock().ok().and_then(|ui| ui.recab_copy_noted.clone()).unwrap_or_default();
     let half = status.and_then(states::read).is_some_and(|(_, other)| other == states::Other::CopyCutOff);
-    let finish_copy = html::form_button("/roots/copy", "Finish copying", true, false, &[], "#slot").0;
+    let finish_copy = html::form_button("/roots/copy-start", "Finish copying", true, false, &[], "#slot").0;
 
     let (title, tone, lines, actions) = if outcome == "done" && op == "recab.copy" {
-        let kept = status.map(|s| release::changes_of(s, other).len()).unwrap_or(0);
         let mut ls = Vec::new();
-        if kept > 0 { ls.push(format!("{o_cap} kept its own changes.")); }
         if noted.release { ls.push(format!("The release that was waiting in {other} was removed. “Check for updates” puts it in again.")); }
         ls.push(format!("The next change goes into {other}."));
         (format!("{b_cap} is copied to {other}"), "ready", ls, String::new())
@@ -666,27 +664,9 @@ fn write_run_verdict(
             if half { finish_copy } else { String::new() },
         )
     } else if op == "recab.copy" && code == Some(22) {
-        let take_key = format!("take_{}", booted.to_ascii_lowercase());
-        let left: Vec<&(String, String)> = noted
-            .programs
-            .iter()
-            .filter(|(_, name)| reason.lines().any(|l| l.starts_with(&format!("{name} was not carried over: "))))
-            .collect();
-        let left_names: Vec<String> = left.iter().map(|(_, n)| n.clone()).collect();
-        let l1 = format!(
-            "{} could not be put back into {other}, so {other} cannot be started yet. Its changes are saved.",
-            if left_names.is_empty() { "A program".to_string() } else { html::list_words(&left_names) }
-        );
-        let l3 = format!(
-            "{}“Finish copying” tries again. What recab said is under Output.",
-            if left.is_empty() { "" } else { "Leaving it out finishes without it. " }
-        );
-        let mut acts = String::new();
-        for (id, name) in left {
-            acts.push_str(&html::form_button("/roots/copy", &format!("Leave out {name}"), false, false, &[(take_key.as_str(), id.as_str())], "#slot").0);
-        }
-        acts.push_str(&finish_copy);
-        ("The copy stopped".to_string(), "wrong", vec![l1, untouched, l3], acts)
+        let l1 = format!("{o_cap} is not finished, so it cannot be started yet.");
+        let l3 = "“Finish copying” tries again. What recab said is under Output.".to_string();
+        ("The copy stopped".to_string(), "wrong", vec![l1, untouched, l3], finish_copy)
     } else {
         let named = if op == "recab.copy" { "The copy" } else { "The update" };
         let words = if code == Some(21) && reason.contains("--take") {

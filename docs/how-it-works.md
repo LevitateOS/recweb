@@ -112,9 +112,11 @@ In the command column, `[x]` is optional and `NAME` stands for the argument of t
 | `recipe.source-remove` `name` | `recipe source remove NAME --package-root /var/lib/recipe` | Root | run, cannot be stopped |
 | `recab.status` | `recab status --json` | Best | JSON |
 | `recab.changes` | `recab changes --json` (compares the files; may take minutes) | Root | JSON |
-| `recab.copy-plan` | `recab copy --dry-run --json` | Root | JSON |
+| `recab.copy-loss` | `recab copy --dry-run --json` | Root | JSON |
+| `recab.merge-plan` | `recab merge --dry-run --json` | Root | JSON |
 | `recab.compare` | `recab compare --json` (reads both roots; may take minutes) | Root | JSON |
-| `recab.copy` `[take_a take_b fresh]` | `recab copy [--take A ID]… [--take B ID]… [--fresh] --machine-events --stop-on-stdin-close` | Root | run |
+| `recab.copy` `[yes fresh]` | `recab copy [--yes] [--fresh] --machine-events --stop-on-stdin-close` | Root | run |
+| `recab.merge` `[take_a take_b]` | `recab merge [--take A ID]… [--take B ID]… --machine-events --stop-on-stdin-close` | Root | run |
 | `recab.update` `[reinstall take_a take_b fresh allow_no_unlock]` | `recab update [--reinstall] [--take …]… [--fresh] [--allow-initramfs-without-unlock] --stop-on-stdin-close --json` | Root | run |
 | `recab.boot-other` `[cancel\|unchecked\|older]` | `recab boot-other [--cancel\|--unchecked\|--older] --json` | Root | JSON |
 | `recab.keep` | `recab keep --json` | Root | JSON |

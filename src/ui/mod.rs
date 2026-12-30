@@ -641,13 +641,14 @@ fn dispatch_signed_in(
         },
         ("POST", "/roots/copy-plan") => match roots::copy_plan_update(session, req) {
             Ok(html) => http::Reply::html(200, html.into_string()),
-            Err(err) => http::Reply::html(status_for(&err), roots::recab_failure_page("The copy is not possible", &err, "").into_string()),
+            Err(err) => http::Reply::html(status_for(&err), roots::recab_failure_page("The update is not possible", &err, "").into_string()),
         },
         ("POST", "/roots/copy") => {
             let multi = http::parse_form_multi(&req.body);
             let mut args = json!({});
-            if let Some(a) = multi.get("take_a").filter(|v| !v.is_empty()) { args["take_a"] = json!(a); }
-            if let Some(b) = multi.get("take_b").filter(|v| !v.is_empty()) { args["take_b"] = json!(b); }
+            if multi.get("yes").and_then(|v| v.first()).map(String::as_str) == Some("1") {
+                args["yes"] = json!(true);
+            }
             if let Ok(mut ui) = session.ui.lock() { ui.recab_compared = None; }
             start_run_reply(app, req, session, "recab.copy", args)
         }

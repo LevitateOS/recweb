@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct CopyPlanState {
-    pub release_version: Option<String>,
+    pub release_version: String,
     pub release_reinstall: bool,
     pub clashes: Vec<String>,
     pub items: Vec<Value>,
@@ -22,7 +22,6 @@ pub struct CopyPlanState {
 #[derive(Clone, Debug, Default)]
 pub struct CopyNoted {
     pub release: bool,
-    pub programs: Vec<(String, String)>,
 }
 
 struct RootsData {
@@ -1021,13 +1020,7 @@ fn ask_release_view(session: &Session, s: &Value, known: Option<&Value>, version
         let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
         Ok(html::before_page(&title, &happens, &cmd, &go_lbl, &go, &cancel))
     } else {
-        match plan_copy_view(session, s, known, Some((version.to_string(), reinstall)))? {
-            CopyPlanOutcome::Show(html) => Ok(html),
-            CopyPlanOutcome::Ready => Err(Failure::new(
-                FailureKind::Failed,
-                "Could not build the release confirmation view.",
-            )),
-        }
+        plan_release_view(session, s, known, version, reinstall)
     }
 }
 
@@ -1044,23 +1037,62 @@ pub fn release_ask_route(session: &Session, req: &http::Request) -> Result<Html,
     ask_release_view(session, &s, known.as_ref(), ver, reinstall)
 }
 
-/// Start a copy or show the clash resolution screen.
+/// Start an exact copy, or show first what it erases.
 pub fn copy_start(session: &Session) -> Result<CopyPlanOutcome, Failure> {
     let s = release::read_recab_status(Some(&session.ask("recab.status", json!({}))?))?;
-    if release::copy_unfinished(&s) {
+    let loss = session.ask("recab.copy-loss", json!({}))?;
+    let lost = loss.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let unknown = loss.get("unknown").and_then(Value::as_str).is_some();
+    if let Ok(mut ui) = session.ui.lock() {
+        ui.recab_copy_noted = Some(CopyNoted { release: release::holds_release(&lost) });
+    }
+    if lost.is_empty() && !unknown {
         return Ok(CopyPlanOutcome::Ready);
     }
-    let known = session.ask("release.known", json!({})).ok();
-    plan_copy_view(session, &s, known.as_ref(), None)
+    Ok(CopyPlanOutcome::Show(render_loss(&s, &lost, unknown)))
 }
 
-fn plan_copy_view(
+/// What a copy erases, before it does.
+fn render_loss(s: &Value, lost: &[Value], unknown: bool) -> Html {
+    let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
+    let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
+    let line = if unknown {
+        format!("recab cannot tell what {other} has of its own. Copying {booted} to {other} overwrites what is in {other}.")
+    } else {
+        format!("{other} becomes exactly {booted}. This is only in {other}, and it will be gone:")
+    };
+    let mut rows = String::new();
+    for one in lost {
+        let files = release::file_lines(one);
+        let lines = (!files.is_empty()).then_some(files.as_slice());
+        rows.push_str(&release::change_row(one, None, &format!("Only in {other}"), None, lines, None).0);
+    }
+    if !rows.is_empty() {
+        rows = format!("<section class=\"panel rows\" aria-label=\"What will be gone\">{rows}</section>");
+    }
+    let happens = format!(
+        "{}<p>The command: <span class=\"m\">sudo recab copy --yes --machine-events --stop-on-stdin-close</span></p>",
+        html::say(&format!("You can keep using {booted}. {other} cannot be started until this is finished."), "").0
+    );
+    Html(format!(
+        "<div class=\"stack\">{}{}{rows}{}<div class=\"row foot\"><a class=\"b\" href=\"/roots\">Cancel</a>{}</div></div>",
+        html::head_text(&format!("Overwrite {other}?"), &line, &[]).0,
+        release::bands(s, None).0,
+        html::panel(Some("What happens"), "plain", &Html(happens)).0,
+        html::form_button("/roots/copy", &format!("Overwrite {other}"), true, false, &[("yes", "1")], "#slot").0
+    ))
+}
+
+/// Before a release goes into the other root: what happens, or which side of
+/// each clash stays.
+fn plan_release_view(
     session: &Session,
     s: &Value,
     known: Option<&Value>,
-    release_opt: Option<(String, bool)>,
-) -> Result<CopyPlanOutcome, Failure> {
-    let answer = session.ask("recab.copy-plan", json!({}))?;
+    ver: &str,
+    reinstall: bool,
+) -> Result<Html, Failure> {
+    let answer = session.ask("recab.merge-plan", json!({}))?;
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
     let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
     let items_raw = answer
@@ -1104,60 +1136,39 @@ fn plan_copy_view(
         items.push(item);
     }
 
-    let programs: Vec<(String, String)> = items
-        .iter()
-        .filter(|i| {
-            i.get("kind").and_then(Value::as_str) == Some("package")
-                && !matches!(i.get("fate").and_then(Value::as_str), Some("copied" | "same"))
-        })
-        .filter_map(|i| {
-            Some((
-                i.get("id").and_then(Value::as_str)?.to_string(),
-                i.get("name").and_then(Value::as_str)?.to_string(),
-            ))
-        })
-        .collect();
-    let its = release::changes_of(s, other);
     let plan = CopyPlanState {
-        release_version: release_opt.as_ref().map(|(v, _)| v.clone()),
-        release_reinstall: release_opt.as_ref().is_some_and(|(_, r)| *r),
+        release_version: ver.to_string(),
+        release_reinstall: reinstall,
         clashes: clash_ids.clone(),
         items,
         picks: HashMap::new(),
         open: HashSet::new(),
     };
     if let Ok(mut ui) = session.ui.lock() {
-        ui.recab_copy_noted = Some(CopyNoted {
-            release: release::holds_release(&its),
-            programs,
-        });
         ui.recab_plan = Some(plan.clone());
     }
 
     if clash_ids.is_empty() {
-        if let Some((ver, reinstall)) = release_opt {
-            let mut happens = release_facts(s, known, &ver, reinstall);
-            if !release::changes_of(s, booted).is_empty() {
-                happens.push(format!("The system from before, which {other} is now, is gone."));
-            }
-            happens.push(words::admin_line(session).to_string());
-            let title = if reinstall {
-                format!("Reinstall release {ver} in {other}?")
-            } else if ver.is_empty() {
-                format!("Put the newest release in {other}?")
-            } else {
-                format!("Put release {ver} in {other}?")
-            };
-            let cmd = format!("recab update {}--stop-on-stdin-close --json", if reinstall { "--reinstall " } else { "" });
-            let go_lbl = if reinstall { "Reinstall it".to_string() } else { format!("Put the release in {other}") };
-            let go = html::form_button("/roots/update", &go_lbl, true, false, &[("reinstall", if reinstall { "1" } else { "0" })], "#slot");
-            let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
-            return Ok(CopyPlanOutcome::Show(html::before_page(&title, &happens, &cmd, &go_lbl, &go, &cancel)));
+        let mut happens = release_facts(s, known, ver, reinstall);
+        if !release::changes_of(s, booted).is_empty() {
+            happens.push(format!("The system from before, which {other} is now, is gone."));
         }
-        return Ok(CopyPlanOutcome::Ready);
+        happens.push(words::admin_line(session).to_string());
+        let title = if reinstall {
+            format!("Reinstall release {ver} in {other}?")
+        } else if ver.is_empty() {
+            format!("Put the newest release in {other}?")
+        } else {
+            format!("Put release {ver} in {other}?")
+        };
+        let cmd = format!("recab update {}--stop-on-stdin-close --json", if reinstall { "--reinstall " } else { "" });
+        let go_lbl = if reinstall { "Reinstall it".to_string() } else { format!("Put the release in {other}") };
+        let go = html::form_button("/roots/update", &go_lbl, true, false, &[("reinstall", if reinstall { "1" } else { "0" })], "#slot");
+        let cancel = Html::raw("<a class=\"b\" href=\"/roots\">Cancel</a>");
+        return Ok(html::before_page(&title, &happens, &cmd, &go_lbl, &go, &cancel));
     }
 
-    Ok(CopyPlanOutcome::Show(render_copy_choice(s, known, &plan)))
+    Ok(render_copy_choice(s, known, &plan))
 }
 
 pub fn copy_plan_update(session: &Session, req: &http::Request) -> Result<Html, Failure> {
@@ -1185,29 +1196,15 @@ pub fn copy_plan_update(session: &Session, req: &http::Request) -> Result<Html, 
 fn render_copy_choice(s: &Value, known: Option<&Value>, plan: &CopyPlanState) -> Html {
     let booted = s.get("booted").and_then(Value::as_str).unwrap_or("A");
     let other = s.get("other").and_then(Value::as_str).unwrap_or("B");
-    let is_release = plan.release_version.is_some();
-    let facts = if let Some(ver) = &plan.release_version {
-        release_facts(s, known, ver, plan.release_reinstall)
-    } else {
-        vec![format!("You can keep using {booted}. {other} cannot be started until this is finished.")]
-    };
-    let go_url = if is_release { "/roots/update" } else { "/roots/copy" };
-    let words_btn = if is_release {
-        format!("Put the release in {other}")
-    } else {
-        format!("Copy {booted} to {other}")
-    };
+    let facts = release_facts(s, known, &plan.release_version, plan.release_reinstall);
+    let go_url = "/roots/update";
+    let words_btn = format!("Put the release in {other}");
 
     if plan.clashes.iter().any(|c| c == "root") {
         let take_key = format!("take_{}", booted.to_ascii_lowercase());
         let cmd = format!(
-            "sudo recab {} --take {booted} root {}",
-            if is_release { "update" } else { "copy" },
-            if is_release {
-                format!("{}--stop-on-stdin-close --json", if plan.release_reinstall { "--reinstall " } else { "" })
-            } else {
-                "--machine-events --stop-on-stdin-close".to_string()
-            }
+            "sudo recab update --take {booted} root {}--stop-on-stdin-close --json",
+            if plan.release_reinstall { "--reinstall " } else { "" }
         );
         let mut hbody = facts.iter().map(|l| html::say(l, "").0).collect::<String>();
         hbody.push_str(&format!("<p>The command: <span class=\"m\">{}</span></p>", esc(&cmd)));
@@ -1325,15 +1322,11 @@ fn render_copy_choice(s: &Value, known: Option<&Value>, plan: &CopyPlanState) ->
         }
     }
 
-    let mut cmd_parts = vec!["sudo".to_string(), "recab".to_string(), if is_release { "update" } else { "copy" }.to_string()];
+    let mut cmd_parts = vec!["sudo".to_string(), "recab".to_string(), "update".to_string()];
     for id in &take_a { cmd_parts.push(format!("--take A {id}")); }
     for id in &take_b { cmd_parts.push(format!("--take B {id}")); }
-    if is_release {
-        if plan.release_reinstall { cmd_parts.push("--reinstall".to_string()); }
-        cmd_parts.push("--stop-on-stdin-close --json".to_string());
-    } else {
-        cmd_parts.push("--machine-events --stop-on-stdin-close".to_string());
-    }
+    if plan.release_reinstall { cmd_parts.push("--reinstall".to_string()); }
+    cmd_parts.push("--stop-on-stdin-close --json".to_string());
     let mut hbody = facts.iter().map(|l| html::say(l, "").0).collect::<String>();
     hbody.push_str(&format!("<p>The command: <span class=\"m\">{}</span></p>", esc(&cmd_parts.join(" "))));
 
