@@ -557,9 +557,17 @@ fn write_run_verdict(
     let sig = end.signal;
     let failed_class = state.failed.as_ref().and_then(|f| f.get("class")).and_then(Value::as_str).unwrap_or("");
     let failed_code = state.failed.as_ref().and_then(|f| f.get("code")).and_then(Value::as_i64);
-    let outcome = if code.is_none() && sig.is_none() {
+    let rec_state = record.get("state").and_then(Value::as_str);
+    let outcome = if rec_state == Some("cut off") || (code.is_none() && sig.is_none()) {
         "cut"
-    } else if failed_class == "stopped" || failed_code == Some(23) || code == Some(23) {
+    } else if rec_state == Some("stopped")
+        || (sig.is_some() && code.is_none())
+        || code == Some(143)
+        || code == Some(130)
+        || failed_class == "stopped"
+        || failed_code == Some(23)
+        || (op.starts_with("recab.") && code == Some(23))
+    {
         "stopped"
     } else if code != Some(0) {
         "failed"
@@ -814,10 +822,14 @@ fn recipe_run_verdict(id: &str, record: &Value, state: &RunViewState, end: &RunE
 
     let failed_class = state.failed.as_ref().and_then(|f| f.get("class")).and_then(Value::as_str).unwrap_or("");
     let failed_cat = state.failed.as_ref().and_then(|f| f.get("category")).and_then(Value::as_str).unwrap_or("");
-    let stopped = code == Some(143)
+    let stopped = record.get("state").and_then(Value::as_str) == Some("stopped")
+        || (sig.is_some() && code.is_none())
+        || code == Some(143)
+        || code == Some(130)
         || sig == Some(15)
         || failed_cat == "cancelled"
         || failed_class == "stopped"
+        || (op.starts_with("recab.") && code == Some(23))
         || answer.and_then(|a| a.get("stopped")).and_then(Value::as_bool) == Some(true);
     if stopped {
         return html::panel(

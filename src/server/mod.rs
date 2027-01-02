@@ -433,6 +433,9 @@ pub enum Transport {
 }
 
 impl Transport {
+    pub fn is_tls(&self) -> bool {
+        matches!(self, Transport::Tls(_))
+    }
     fn socket(&mut self) -> &mut Socket {
         match self {
             Transport::Plain(socket) => socket,

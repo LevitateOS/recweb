@@ -404,6 +404,9 @@ pub fn write_reply_keep_alive(
             common_headers_conn(no_store, keep_alive),
         )
     };
+    if conn.is_tls() {
+        head.push_str("Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n");
+    }
     for (name, value) in &reply.headers {
         head.push_str(name);
         head.push_str(": ");

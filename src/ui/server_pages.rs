@@ -311,24 +311,32 @@ pub fn overview(session: &Session) -> Result<(Html, String, String), Failure> {
                         .unwrap_or(id),
                 );
                 let end = r.get("end").filter(|v| v.is_object());
-                let outcome = match end {
-                    None => "Cut off",
-                    Some(e) => {
-                        let code = e.get("code").and_then(Value::as_i64);
-                        let sig = e.get("signal").and_then(Value::as_i64);
-                        if code.is_none() && sig.is_none() {
-                            "Cut off"
-                        } else if code == Some(0) {
-                            "Finished"
-                        } else if matches!(code, Some(143 | 23))
-                            || sig == Some(15)
-                            || e.pointer("/answer/stopped").and_then(Value::as_bool) == Some(true)
-                        {
-                            "Stopped"
-                        } else {
-                            "Did not work"
+                let outcome = match r.get("state").and_then(Value::as_str) {
+                    Some("cut off") => "Cut off",
+                    Some("finished") => "Finished",
+                    Some("stopped") => "Stopped",
+                    Some("failed") => "Did not work",
+                    Some("running") => "Running",
+                    _ => match end {
+                        None => "Cut off",
+                        Some(e) => {
+                            let code = e.get("code").and_then(Value::as_i64);
+                            let sig = e.get("signal").and_then(Value::as_i64);
+                            if code.is_none() && sig.is_none() {
+                                "Cut off"
+                            } else if code == Some(0) {
+                                "Finished"
+                            } else if matches!(code, Some(143 | 130 | 23))
+                                || sig == Some(15)
+                                || (sig.is_some() && code.is_none())
+                                || e.pointer("/answer/stopped").and_then(Value::as_bool) == Some(true)
+                            {
+                                "Stopped"
+                            } else {
+                                "Did not work"
+                            }
                         }
-                    }
+                    },
                 };
                 let ts = end
                     .and_then(|e| e.get("ended").and_then(Value::as_u64))
@@ -533,7 +541,11 @@ fn render_services_rows(answer: &Value, q: &str, state: &str) -> Html {
             if active == "failed" {
                 return false;
             }
-            let cat = if active == "active" { "running" } else { "stopped" };
+            let cat = if matches!(active, "active" | "activating" | "reloading" | "deactivating") {
+                "running"
+            } else {
+                "stopped"
+            };
             if state != "all" && cat != state {
                 return false;
             }
@@ -566,6 +578,10 @@ fn render_services_rows(answer: &Value, q: &str, state: &str) -> Html {
                 ("failed", _) => "<span class=\"bad\">Failed</span>".to_string(),
                 ("active", "exited") => "<span>Finished</span>".to_string(),
                 ("active", _) => "<span>Running</span>".to_string(),
+                ("activating", "auto-restart") => "<span class=\"warn\">Restarting</span>".to_string(),
+                ("activating", _) => "<span>Starting</span>".to_string(),
+                ("reloading", _) => "<span>Reloading</span>".to_string(),
+                ("deactivating", _) => "<span class=\"dim\">Stopping</span>".to_string(),
                 ("inactive", _) => "<span class=\"dim\">Stopped</span>".to_string(),
                 ("", _) => "<span class=\"dim\">Unknown</span>".to_string(),
                 (other, _) => format!("<span class=\"dim\">{}</span>", esc(other)),
@@ -585,7 +601,7 @@ fn render_services_rows(answer: &Value, q: &str, state: &str) -> Html {
                 }
             };
             let mut acts = String::new();
-            if active == "active" {
+            if matches!(active, "active" | "activating" | "reloading") {
                 acts.push_str(&svc_btn("restart", "Restart"));
                 acts.push_str(&svc_btn("stop", "Stop"));
             } else {
@@ -1209,9 +1225,11 @@ pub fn firewall(session: &Session) -> Result<(Html, String, String), Failure> {
             ));
         }
     };
-    let active = state.get("active").and_then(Value::as_str) == Some("matches");
+    let active_state = state.get("active").and_then(Value::as_str).unwrap_or("");
+    let active = active_state == "matches";
+    let neutral = active || active_state == "unknown";
     let mut status_body = format!("<p>{}</p>", esc(state.get("message").and_then(Value::as_str).unwrap_or("")));
-    if !active {
+    if !neutral {
         if let Some(r) = state.get("reason").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             status_body.push_str(&format!("<p>{}</p>", esc(r)));
         }
@@ -1227,7 +1245,7 @@ pub fn firewall(session: &Session) -> Result<(Html, String, String), Failure> {
     let mut out = format!(
         "<div class=\"stack\">{}{}<div id=\"fw-slot\"></div>",
         html::head_text("Firewall", "", &[]).0,
-        html::panel(None, if active { "plain" } else { "wrong" }, &Html(status_body)).0
+        html::panel(None, if neutral { "plain" } else { "wrong" }, &Html(status_body)).0
     );
 
     // Open

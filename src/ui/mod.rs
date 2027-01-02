@@ -171,7 +171,7 @@ fn render_page_reply(
     let (content, title, status_text, status_code) = match res {
         Ok((c, t, st)) => (c, t, st, 200),
         Err(err) if err.kind == FailureKind::NeedsAdmin => {
-            return needs_admin_reply(session, "GET", retry_url, "", "", "#slot");
+            return needs_admin_reply(session, &err, "GET", retry_url, "", "", "#slot");
         }
         Err(err) => {
             let code = status_for(&err);
@@ -201,12 +201,14 @@ fn render_page_reply(
 
 fn needs_admin_reply(
     session: &Session,
+    err: &Failure,
     method: &str,
     path: &str,
     query: &str,
     body: &str,
     target: &str,
 ) -> http::Reply {
+    clear_admin_if_lost(session, err);
     let retry = layout::RetryAction {
         method,
         path,
@@ -255,7 +257,7 @@ fn start_run_reply(
             }
         }
         Err(err) if err.kind == FailureKind::NeedsAdmin => {
-            needs_admin_reply(session, "POST", &req.path, "", &raw_body, "#slot")
+            needs_admin_reply(session, &err, "POST", &req.path, "", &raw_body, "#slot")
         }
         Err(err) => {
             let panel = if op.starts_with("recab.") {
@@ -437,7 +439,7 @@ fn dispatch_signed_in(
                         }
                     }
                     Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                        return needs_admin_reply(session, "POST", path, "", &raw_body, "#slot");
+                        return needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot");
                     }
                     Err(err) => {
                         return http::Reply::html(status_for(&err), html::problem_panel(&err, Some("/installed")).into_string());
@@ -499,7 +501,7 @@ fn dispatch_signed_in(
                 render_page_reply(app, session, true, "/roots", None, res, "/roots")
             }
             Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
             }
             Err(err) => {
                 clear_admin_if_lost(session, &err);
@@ -515,7 +517,7 @@ fn dispatch_signed_in(
                     render_page_reply(app, session, true, "/roots", None, res, "/roots")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
@@ -529,7 +531,7 @@ fn dispatch_signed_in(
                 render_page_reply(app, session, true, "/roots", None, res, "/roots")
             }
             Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
             }
             Err(err) => {
                 clear_admin_if_lost(session, &err);
@@ -550,7 +552,7 @@ fn dispatch_signed_in(
                 render_page_reply(app, session, true, "/roots", Some("/roots"), res, "/roots")
             }
             Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
             }
             Err(err) => {
                 clear_admin_if_lost(session, &err);
@@ -569,7 +571,7 @@ fn dispatch_signed_in(
                     render_page_reply(app, session, true, "/roots", Some("/roots"), res, "/roots")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
@@ -593,7 +595,7 @@ fn dispatch_signed_in(
                 match session.ask("recab.boot-other", args) {
                     Ok(_) => {}
                     Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                        return needs_admin_reply(session, "POST", path, "", &raw_body, "#slot");
+                        return needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot");
                     }
                     Err(err) => {
                         clear_admin_if_lost(session, &err);
@@ -613,7 +615,7 @@ fn dispatch_signed_in(
             match session.ask("system.restart", json!({})) {
                 Ok(_) => http::Reply::html(200, release::restarting_panel().into_string()),
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => http::Reply::html(status_for(&err), html::problem_panel(&err, Some("/roots")).into_string()),
             }
@@ -621,7 +623,7 @@ fn dispatch_signed_in(
         ("GET", "/roots/release-ask") => match roots::release_ask_route(session, req) {
             Ok(html) => http::Reply::html(200, html.into_string()),
             Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                needs_admin_reply(session, "GET", path, &req.target, "", "#slot")
+                needs_admin_reply(session, &err, "GET", path, &req.target, "", "#slot")
             }
             Err(err) => http::Reply::html(status_for(&err), roots::recab_failure_page("The update is not possible", &err, "").into_string()),
         },
@@ -632,7 +634,7 @@ fn dispatch_signed_in(
                 start_run_reply(app, req, session, "recab.copy", json!({}))
             }
             Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
             }
             Err(err) => {
                 clear_admin_if_lost(session, &err);
@@ -673,7 +675,7 @@ fn dispatch_signed_in(
                     render_page_reply(app, session, true, "/roots", Some("/roots"), res, "/roots")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
@@ -691,7 +693,7 @@ fn dispatch_signed_in(
                     render_page_reply(app, session, true, "/roots", Some("/roots"), res, "/roots")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
@@ -726,7 +728,7 @@ fn dispatch_signed_in(
         ("POST", "/system/restart") => match session.ask("system.restart", json!({})) {
             Ok(_) => http::Reply::html(200, release::restarting_panel().into_string()),
             Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
             }
             Err(err) => http::Reply::html(status_for(&err), html::problem_panel(&err, Some("/overview")).into_string()),
         },
@@ -765,7 +767,7 @@ fn dispatch_signed_in(
                     render_page_reply(app, session, true, "/services", None, res, "/services")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
@@ -834,7 +836,7 @@ fn dispatch_signed_in(
                     render_page_reply(app, session, true, "/firewall", Some("/firewall"), res, "/firewall")
                 }
                 Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                    needs_admin_reply(session, "POST", path, "", &raw_body, "#slot")
+                    needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot")
                 }
                 Err(err) => {
                     clear_admin_if_lost(session, &err);
@@ -872,7 +874,7 @@ fn dispatch_signed_in(
                 match session.ask("run.stop", json!({ "id": id })) {
                     Ok(_) => {}
                     Err(err) if err.kind == FailureKind::NeedsAdmin => {
-                        return needs_admin_reply(session, "POST", path, "", &raw_body, "#slot");
+                        return needs_admin_reply(session, &err, "POST", path, "", &raw_body, "#slot");
                     }
                     Err(err) => {
                         return http::Reply::html(
