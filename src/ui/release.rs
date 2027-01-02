@@ -725,6 +725,9 @@ pub fn release_card(state: &ReleaseState, installed: Option<&InstalledRelease>, 
     ));
     let finish = state.to_finish();
     let installable = state.computer != Computer::Installing && (finish || state.newer());
+    if state.computer == Computer::FallbackKernel {
+        body.push_str("<p class=\"dim\">Restart to try the updated kernel, or run <code>recupdate apply --reinstall</code> as root to repair it.</p>");
+    }
     if installable && !opts.go_label_tpl.is_empty() && (finish || opts.installed_here.is_empty()) {
         let label = if finish {
             "Finish the update".to_string()
