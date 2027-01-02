@@ -30,7 +30,7 @@ You need Rust 1.93 or newer and a C compiler. The program is `target/release/rec
 
 ## What it does
 
-- **Recipe** — browse the catalog and read a recipe, install, update and remove
+- **Recipe** — browse the recipes in the added sources and read a recipe, install, update and remove
   software for yourself or for everyone, see the marks for updates and newer
   upstream versions, update everything at once, manage sources, and see what
   the store holds and what was done to it.

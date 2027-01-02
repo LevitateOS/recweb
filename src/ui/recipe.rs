@@ -256,9 +256,9 @@ fn render_browse_results(list: &Value, read: &ReadPlaces, q: &str, category: &st
     let mut out = String::from("<section id=\"browse-results\" class=\"panel rows\">");
     if shown.is_empty() {
         let msg = if !q.is_empty() {
-            format!("No recipe matches “{q}”.")
+            format!("No recipe in the added sources matches “{q}”. Your own agent can write one — see Sources.")
         } else {
-            "Nothing here.".to_string()
+            "No recipes in the added sources yet. Your own agent can write one — see Sources.".to_string()
         };
         out.push_str(&format!(
             "<div class=\"r\" style=\"justify-items:center;padding:22px\"><span class=\"dim\">{}</span></div>",
@@ -829,7 +829,7 @@ fn render_installed(
         out.push_str(&html::panel(
             Some("Nothing installed from recipes yet"),
             "plain",
-            &Html("<p class=\"dim\">Everything installed here comes from a recipe. Browse shows what there is to install.</p><div class=\"row\"><a class=\"b\" href=\"/browse\">Browse the catalog</a></div>".to_string()),
+            &Html("<p class=\"dim\">Everything installed here comes from a recipe. Browse shows the recipes in the added sources. A missing program can get a recipe written — your own agent can write one in Sources.</p><div class=\"row\"><a class=\"b\" href=\"/browse\">Browse the recipes</a></div>".to_string()),
         ).0);
     }
 
@@ -864,7 +864,7 @@ fn render_installed(
                     if words::part_of_system(item) {
                         String::new()
                     } else {
-                        "Its recipe is gone: no recipe for it is in the collection or the sources any more.".to_string()
+                        "Its recipe is gone: no recipe for it is in the collection or the added sources any more — add the folder or source it came from to update it.".to_string()
                     }
                 });
             if !s.is_empty() && !s.ends_with(['.', '!', '?', '…']) {
@@ -1081,7 +1081,7 @@ fn render_program(
                 html::panel(
                     Some(&format!("There is no program called {name}")),
                     "wrong",
-                    &Html("<p>No recipe has this name, and nothing installed has it. Browse lists what there is.</p><div class=\"row\"><a class=\"b\" href=\"/browse\">Browse the catalog</a></div>".to_string()),
+                    &Html("<p>No recipe in the added sources has this name, and nothing installed has it. Browse lists the recipes in those sources — a missing program can get a recipe written for it in Sources.</p><div class=\"row\"><a class=\"b\" href=\"/browse\">Browse the recipes</a></div>".to_string()),
                 ).0
             ));
         }
@@ -1095,7 +1095,7 @@ fn render_program(
              </div>",
             esc(&name.chars().next().map(|c| c.to_lowercase().to_string()).unwrap_or_default()),
             esc(name),
-            if own { words::PART_OF_SYSTEM } else { "Its recipe is gone: no recipe for it is in the collection or in the sources any more." },
+            if own { words::PART_OF_SYSTEM } else { "Its recipe is gone: no recipe for it is in the collection or in the added sources any more — add the folder or source it came from to update it." },
             esc(ver)
         );
         let origins = list.get("sources").and_then(Value::as_array);
